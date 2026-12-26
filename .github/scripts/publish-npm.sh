@@ -12,6 +12,7 @@ for package in langlottie astrolottie; do
     404) npm publish "$archive" --access public --provenance ;;
     *) echo "npm registry returned $status for $package" >&2; exit 1 ;;
   esac
-  curl -fsS --retry 6 --retry-all-errors "$endpoint" |
+  # An accepted upload can remain unavailable while npm checks the package.
+  curl -fsS --retry 30 --retry-delay 10 --retry-max-time 300 --retry-all-errors "$endpoint" |
     jq -e --arg expected "$expected" '.dist.integrity == $expected'
 done
