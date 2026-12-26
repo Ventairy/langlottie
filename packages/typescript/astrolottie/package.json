@@ -1,14 +1,18 @@
 {
-  "name": "astrolottie",
+  "name": "@ventairy/astrolottie",
   "version": "0.1.0",
   "description": "Generate Astro components for Lottie animations with an inline SVG first frame.",
   "license": "MIT",
+  "author": "Ventairy (https://ventairy.com)",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Ventairy/langlottie.git",
     "directory": "packages/typescript/astrolottie"
   },
   "type": "module",
+  "publishConfig": {
+    "access": "public"
+  },
   "files": [
     "dist",
     "README.md",

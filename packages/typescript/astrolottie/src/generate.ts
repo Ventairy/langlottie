@@ -44,14 +44,14 @@ export function generate(source: string, base?: string) {
   const artwork = literal(markup);
   function component(name: string) {
     return `---
-import { prepare } from "astrolottie/render";
+import { prepare } from "@ventairy/astrolottie/render";
 const { attributes, markup } = prepare(Astro.props, "${name}", ${timeline.frames}, ${artwork});
 ---
 
 <astro-lottie {...attributes} set:html={markup} />
 
 <script>
-  import { register } from "astrolottie/client";
+  import { register } from "@ventairy/astrolottie/client";
   register("${name}", () => import("${moduleId}/${name}.motion.js"));
 </script>
 
