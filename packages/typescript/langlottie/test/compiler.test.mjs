@@ -1,9 +1,16 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { test } from "node:test";
 import { JSDOM } from "jsdom";
 import { compile } from "langlottie";
 import { createRenderer } from "langlottie/runtime";
 import { scopeSvg } from "langlottie/svg";
+
+test("the bundled compiler omits the build user's home directory", () => {
+  const binary = readFileSync(new URL("../dist/core.wasm", import.meta.url));
+  assert.equal(binary.includes(homedir()), false);
+});
 
 function rectangle(layer = {}, document = {}) {
   return JSON.stringify({
