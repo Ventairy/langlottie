@@ -86,5 +86,6 @@ jobs:
     steps:
       - run: |
           version="${GITHUB_REF_NAME#v}"
-          curl -fsS --retry 6 --retry-all-errors "https://pub.dev/api/packages/langlottie/versions/$version" |
+          curl -fsS --retry 60 --retry-delay 10 --retry-max-time 600 --retry-all-errors \
+            "https://pub.dev/api/packages/langlottie/versions/$version" |
             jq -e --arg version "$version" '.version == $version and .pubspec.name == "langlottie"'
