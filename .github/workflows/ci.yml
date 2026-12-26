@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  web:
+    name: Rust and TypeScript
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+      - run: mise run setup:typescript
+      - run: "mise run check:rust ::: test:rust ::: check:typescript ::: test:typescript"
+      - run: mise run pack:typescript
+      - if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--')
+        run: bash .github/scripts/check-release.sh
+
+  dart:
+    name: Dart (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: packages/dart/langlottie
+    steps:
+      - if: runner.os == 'Windows'
+        working-directory: .
+        run: git config --global core.symlinks true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91 # v1.9.0
+        with:
+          sdk: 3.14.0
+      - run: dart pub get
+      - run: dart format --output=none --set-exit-if-changed lib test example
+      - run: dart analyze --fatal-infos
+      - run: dart test
+      - if: runner.os == 'Linux'
+        run: dart pub publish --dry-run
+
+  required:
+    name: Required
+    runs-on: ubuntu-latest
+    needs: [web, dart]
+    if: always()
+    steps:
+      - name: Require every platform
+        env:
+          WEB: ${{ needs.web.result }}
+          DART: ${{ needs.dart.result }}
+        run: test "$WEB" = success && test "$DART" = success

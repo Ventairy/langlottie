@@ -1,0 +1,23 @@
+import 'lottie_layer.dart';
+
+/// A reusable Lottie precomposition referenced by animation layers.
+final class LottieComposition {
+  const LottieComposition({
+    required this.id,
+    required this.layers,
+    this.width,
+    this.height,
+  });
+
+  /// Identifier referenced by a precomposition layer (`refId`).
+  final String id;
+
+  /// Fallback width in pixels when a referencing layer omits its width.
+  final int? width;
+
+  /// Fallback height in pixels when a referencing layer omits its height.
+  final int? height;
+
+  /// Layers in source order, from front to back.
+  final List<LottieLayer> layers;
+}

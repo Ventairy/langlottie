@@ -1,0 +1,90 @@
+name: Publish
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      published: ${{ steps.pub.outputs.published }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: git merge-base --is-ancestor HEAD origin/main
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+        with:
+          cache: false
+      - run: mise run setup:typescript
+      - run: "mise run test:rust ::: test:typescript"
+      - run: mise run pack:typescript
+      - run: bash .github/scripts/check-release.sh "$GITHUB_REF_NAME"
+      - id: pub
+        name: Check for a previous pub.dev publication
+        run: |
+          url="https://pub.dev/api/packages/langlottie/versions/${GITHUB_REF_NAME#v}"
+          case $(curl -sS -o /dev/null -w '%{http_code}' "$url") in
+            200) echo "published=true" >> "$GITHUB_OUTPUT" ;;
+            404) echo "published=false" >> "$GITHUB_OUTPUT" ;;
+            *) exit 1 ;;
+          esac
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-packages
+          path: packages/typescript/dist/*.tgz
+          if-no-files-found: error
+          overwrite: true
+
+  npm:
+    needs: prepare
+    # The first versions establish ownership before trusted publishing can be enabled.
+    if: github.ref_name != 'v0.1.0'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.22.2
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-packages
+      - run: VERSION="${GITHUB_REF_NAME#v}" bash .github/scripts/publish-npm.sh
+
+  dart:
+    needs: prepare
+    if: needs.prepare.outputs.published == 'false'
+    permissions:
+      id-token: write
+    uses: dart-lang/setup-dart/.github/workflows/publish.yml@cee4e449d4fea02e63936d7de06aebedcd436e91 # v1.9.0
+    with:
+      working-directory: packages/dart/langlottie
+      use-flutter: false
+      test-run: ${{ github.ref_name == 'v0.1.0' }}
+
+  verify-dart:
+    needs: [prepare, dart]
+    if: >-
+      always() && github.ref_name != 'v0.1.0' && needs.prepare.result == 'success' &&
+      (needs.dart.result == 'success' || needs.prepare.outputs.published == 'true')
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          version="${GITHUB_REF_NAME#v}"
+          curl -fsS --retry 6 --retry-all-errors "https://pub.dev/api/packages/langlottie/versions/$version" |
+            jq -e --arg version "$version" '.version == $version and .pubspec.name == "langlottie"'

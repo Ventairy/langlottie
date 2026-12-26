@@ -1,0 +1,4 @@
+core/Cargo.* text eol=lf
+core/src/**/*.rs text eol=lf
+packages/dart/langlottie/tool/*.sh text eol=lf
+packages/dart/langlottie/native/* binary

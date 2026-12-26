@@ -1,0 +1,15 @@
+.dart_tool/
+.fvm/
+build/
+# The checkout links core to the shared crate. Ship just its build inputs.
+core/*
+!core/Cargo.lock
+!core/Cargo.toml
+!core/src/
+pubspec.lock
+pubspec_overrides.yaml
+test/
+.fvmrc
+analysis_options.yaml
+doc/api/
+tool/

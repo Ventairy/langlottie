@@ -1,0 +1,96 @@
+[tools]
+node = "24.22.2"
+pnpm = "12.8.1"
+rust = { version = "stable", components = ["clippy", "rustfmt"], targets = ["wasm32-unknown-unknown"] }
+
+[tasks.setup]
+description = "Install workspace dependencies"
+depends = ["setup:typescript", "setup:dart"]
+
+[tasks.build]
+description = "Build the native compiler and web packages"
+depends = ["build:rust", "build:typescript"]
+
+[tasks.check]
+description = "Run all checks and tests"
+depends = ["check:rust", "check:typescript", "check:dart", "test"]
+
+[tasks.test]
+description = "Run all tests"
+depends = ["test:rust", "test:typescript", "test:dart"]
+
+[tasks.format]
+description = "Format all source files"
+depends = ["format:rust", "format:typescript", "format:dart"]
+
+[tasks."build:rust"]
+dir = "core"
+run = "cargo build --locked"
+
+[tasks."check:rust"]
+dir = "core"
+run = [
+  "cargo fmt --check",
+  "cargo clippy --locked --all-targets -- -D warnings",
+]
+
+[tasks."test:rust"]
+dir = "core"
+run = "cargo test --locked"
+
+[tasks."format:rust"]
+dir = "core"
+run = "cargo fmt"
+
+[tasks."setup:typescript"]
+dir = "packages/typescript"
+run = "pnpm install --frozen-lockfile"
+
+[tasks."build:typescript"]
+dir = "packages/typescript"
+run = "pnpm -r run build"
+
+[tasks."check:typescript"]
+dir = "packages/typescript"
+run = "pnpm exec biome check ."
+
+[tasks."test:typescript"]
+dir = "packages/typescript"
+depends = ["build:typescript"]
+run = "pnpm -r run test"
+
+[tasks."format:typescript"]
+dir = "packages/typescript"
+run = "pnpm exec biome format --write ."
+
+[tasks."setup:dart"]
+dir = "packages/dart/langlottie"
+run = ["fvm install --skip-pub-get", "fvm dart pub get"]
+
+[tasks."build:dart"]
+description = "Rebuild the Dart package's native compilers for all hosts on macOS"
+dir = "packages/dart/langlottie"
+run = "bash tool/build_native.sh"
+
+[tasks."check:dart"]
+dir = "packages/dart/langlottie"
+run = [
+  "fvm dart format --output=none --set-exit-if-changed lib test example",
+  "fvm dart analyze",
+]
+
+[tasks."test:dart"]
+dir = "packages/dart/langlottie"
+run = "fvm dart test"
+
+[tasks."format:dart"]
+dir = "packages/dart/langlottie"
+run = "fvm dart format lib test example"
+
+[tasks."pack:typescript"]
+description = "Pack the built npm packages with resolved workspace dependencies"
+dir = "packages/typescript"
+run = [
+  "pnpm --filter langlottie pack --pack-destination dist",
+  "pnpm --filter astrolottie pack --pack-destination dist",
+]
