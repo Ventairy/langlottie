@@ -52,8 +52,17 @@ jobs:
       - run: dart format --output=none --set-exit-if-changed lib test example
       - run: dart analyze --fatal-infos
       - run: dart test
-      - if: runner.os == 'Linux'
-        run: dart pub publish --dry-run
+      - name: Validate the Dart publication archive
+        if: runner.os == 'Linux'
+        run: |
+          archive="$RUNNER_TEMP/langlottie.tar.gz"
+          dart pub publish --to-archive="$archive"
+          package=$(mktemp -d)
+          tar -xzf "$archive" -C "$package"
+          cd "$package"
+          dart pub get --offline
+          dart format --output=none --set-exit-if-changed lib example
+          dart analyze --fatal-infos
 
   required:
     name: Required

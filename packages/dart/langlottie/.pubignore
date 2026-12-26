@@ -11,6 +11,5 @@ pubspec.lock
 pubspec_overrides.yaml
 test/
 .fvmrc
-analysis_options.yaml
 doc/api/
 tool/
