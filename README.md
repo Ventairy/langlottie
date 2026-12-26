@@ -1,3 +1,5 @@
+<a href="https://ventairy.com"><img src="https://avatars.githubusercontent.com/u/264021525?s=96" width="48" height="48" align="right" alt="Ventairy"></a>
+
 # Langlottie
 
 Compile Lottie JSON into artwork and playback code during the build. On the
@@ -7,11 +9,11 @@ source document and compiler out of the application at runtime.
 
 ## Choose a package
 
-| Package                                               | Use it for                                                                |
-| ----------------------------------------------------- | ------------------------------------------------------------------------- |
-| [astrolottie](packages/typescript/astrolottie)        | Generate an Astro component for each configured animation.                |
-| [langlottie for Node](packages/typescript/langlottie) | Generate SVG and playback tracks for another web integration.             |
-| [langlottie for Dart](packages/dart/langlottie)       | Emit Flutter source for standalone widgets or an existing code generator. |
+| Package                                                  | Use it for                                                                |
+| -------------------------------------------------------- | ------------------------------------------------------------------------- |
+| [@ventairy/astrolottie](packages/typescript/astrolottie) | Generate an Astro component for each configured animation.                |
+| [langlottie for Node](packages/typescript/langlottie)    | Generate SVG and playback tracks for another web integration.             |
+| [langlottie for Dart](packages/dart/langlottie)          | Emit Flutter source for standalone widgets or an existing code generator. |
 
 ### Astro
 
@@ -20,7 +22,7 @@ component name unless you provide an explicit name.
 
 ```js
 import { defineConfig } from "astro/config";
-import astrolottie from "astrolottie";
+import astrolottie from "@ventairy/astrolottie";
 
 export default defineConfig({
   integrations: [
@@ -164,7 +166,7 @@ widgets without a checkout of this repository.
 ```sh
 mise run build:typescript
 mise exec -- pnpm --dir packages/typescript --filter langlottie pack
-mise exec -- pnpm --dir packages/typescript --filter astrolottie pack
+mise exec -- pnpm --dir packages/typescript --filter @ventairy/astrolottie pack
 (cd packages/dart/langlottie && fvm dart pub publish --dry-run)
 ```
 

@@ -1,4 +1,6 @@
-# astrolottie
+<a href="https://ventairy.com"><img src="https://avatars.githubusercontent.com/u/264021525?s=96" width="48" height="48" align="right" alt="Ventairy"></a>
+
+# @ventairy/astrolottie
 
 Generate typed Astro components from individual Lottie JSON files. The server
 renders each animation's first frame as inline SVG. The browser loads the
@@ -12,12 +14,12 @@ mode re-encodes the original bytes.
 
 ## Configure
 
-Install `astrolottie` as a project dependency. Register the integration and
-list individual JSON paths in `astro.config.mjs`.
+Install `@ventairy/astrolottie` as a project dependency. Register the
+integration and list individual JSON paths in `astro.config.mjs`.
 
 ```js
 import { defineConfig } from "astro/config";
-import astrolottie from "astrolottie";
+import astrolottie from "@ventairy/astrolottie";
 
 export default defineConfig({
   integrations: [
@@ -82,7 +84,7 @@ import { Arrow } from "virtual:astrolottie";
 <button id="replay">Play</button>
 
 <script>
-  import type { AstroLottieElement } from "astrolottie/client";
+  import type { AstroLottieElement } from "@ventairy/astrolottie/client";
   const arrow = document.querySelector<AstroLottieElement>("#hint");
   document.querySelector("#replay")?.addEventListener("click", async () => {
     await customElements.whenDefined("astro-lottie");

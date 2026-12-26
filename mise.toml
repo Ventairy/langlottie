@@ -92,5 +92,5 @@ description = "Pack the built npm packages with resolved workspace dependencies"
 dir = "packages/typescript"
 run = [
   "pnpm --filter langlottie pack --pack-destination dist",
-  "pnpm --filter astrolottie pack --pack-destination dist",
+  "pnpm --filter @ventairy/astrolottie pack --pack-destination dist",
 ]

@@ -5,7 +5,7 @@ import { type Animation, moduleId } from "./generate.js";
 export function declarations(names: readonly string[]) {
   const components = names.map(
     (name) =>
-      `  export function ${name}(props: import("astrolottie/render").AstroLottieProps): astroHTML.JSX.Element;`,
+      `  export function ${name}(props: import("@ventairy/astrolottie/render").AstroLottieProps): astroHTML.JSX.Element;`,
   );
   return `declare module "${moduleId}" {\n${components.join("\n")}\n}\n`;
 }

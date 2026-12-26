@@ -1,8 +1,10 @@
+<a href="https://ventairy.com"><img src="https://avatars.githubusercontent.com/u/264021525?s=96" width="48" height="48" align="right" alt="Ventairy"></a>
+
 # langlottie
 
 Compile a self-contained Lottie JSON file to an inline SVG first frame and
-a separate timeline of attribute changes. Use `astrolottie` to generate Astro
-components directly. This package supplies the lower-level web compiler.
+a separate timeline of attribute changes. Use `@ventairy/astrolottie` to generate
+Astro components directly. This package supplies the lower-level web compiler.
 
 ## Build an animation
 

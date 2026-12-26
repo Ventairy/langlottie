@@ -51,10 +51,10 @@ async function project(t) {
 
 async function buildPage({ root, file, write, read }, { assets, source, base }) {
   await write("package.json", JSON.stringify({ type: "module" }));
-  await mkdir(file("node_modules"));
+  await mkdir(file("node_modules/@ventairy"), { recursive: true });
   await symlink(
     fileURLToPath(new URL("..", import.meta.url)),
-    file("node_modules/astrolottie"),
+    file("node_modules/@ventairy/astrolottie"),
     "junction",
   );
   await symlink(

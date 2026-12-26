@@ -2,10 +2,11 @@
 set -euo pipefail
 
 # Publish the compiler first. A retry can skip only an identical, immutable version.
-for package in langlottie astrolottie; do
-  archive="$package-$VERSION.tgz"
+for package in langlottie @ventairy/astrolottie; do
+  filename=${package#@}
+  archive="${filename/\//-}-$VERSION.tgz"
   expected="sha512-$(openssl dgst -sha512 -binary "$archive" | openssl base64 -A)"
-  endpoint="https://registry.npmjs.org/$package/$VERSION"
+  endpoint="https://registry.npmjs.org/${package/\//%2f}/$VERSION"
   status=$(curl -sS -o /dev/null -w '%{http_code}' "$endpoint")
   case "$status" in
     200) echo "Checking the existing $package@$VERSION publication" ;;
