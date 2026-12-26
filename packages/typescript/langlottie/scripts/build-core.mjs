@@ -23,3 +23,7 @@ copyFileSync(
   new URL("target/wasm32-unknown-unknown/release/langlottie_core.wasm", core),
   new URL("../dist/core.wasm", import.meta.url),
 );
+copyFileSync(
+  new URL("THIRD_PARTY_NOTICES", core),
+  new URL("../dist/THIRD_PARTY_NOTICES", import.meta.url),
+);

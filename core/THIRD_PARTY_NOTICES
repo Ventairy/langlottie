@@ -1,8 +1,8 @@
-Third-party notices for Langlottie native libraries
-==================================================
+Third-party notices for the Langlottie compiler
+===============================================
 
-These notices cover the build-time libraries in native/. Runtime components
-vary by operating system and architecture. Components offered under multiple
+These notices cover native and WebAssembly builds of the compiler.
+Components vary by target. Components offered under multiple
 licenses are listed under the terms used here.
 
 MIT License
