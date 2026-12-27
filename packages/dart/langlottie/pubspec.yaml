@@ -1,6 +1,6 @@
 name: langlottie
 description: Build-time Lottie compiler for Dart generators. Emit Flutter widgets, vector painters and playback code using the shared Langlottie Rust core.
-version: 0.1.0 # x-release-please-version
+version: 0.2.0 # x-release-please-version
 repository: https://github.com/Ventairy/langlottie/tree/main/packages/dart/langlottie
 issue_tracker: https://github.com/Ventairy/langlottie/issues
 topics:
