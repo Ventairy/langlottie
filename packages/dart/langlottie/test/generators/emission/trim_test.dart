@@ -63,9 +63,10 @@ void main() {
     expect(code, contains('frame >= 30 ? _trimSourcePath0_0 : _trimPath('));
   });
 
-  test('when a partial trim holds before the layer ends, it should reuse the final path', () {
+  test('when a partial curve trim holds before the layer ends, it should reuse the final path', () {
     final source = File('test/fixtures/lotties/color_stroke.json')
         .readAsStringSync()
+        .replaceFirst('"i": [[0,0],[0,0]]', '"i": [[0,0],[-8,10]]')
         .replaceAll('"op": 31', '"op": 45');
     final animation = LottieParser.parse(source);
     final code = GeneratorFixture.build(animation, 'held.json').generateWidgetClass();
@@ -89,8 +90,30 @@ void main() {
     );
   });
 
-  test('when generating an animated trim path, it should extract the visible path segment', () {
+  test('an animated line keeps cubic timing without creating paths or metrics', () {
     final source = File('test/fixtures/lotties/trim_path.json').readAsStringSync();
+    final generator = GeneratorFixture.build(LottieParser.parse(source), 'line.json');
+    expect(generator.requiresPathMetrics, isFalse);
+    expect(
+      generator.generateWidgetClass(),
+      allOf([
+        contains('final t = _trimSample(_line0_0, trim)'),
+        contains('* t * t * (3 - 2 * t)'),
+        contains('_distance0_0(_keyframes0Trim0End(frame))'),
+        contains('if (from0_0 != to0_0)'),
+        contains('math.min(from0_0, to0_0) - 3.0, -3.0,'),
+        contains('canvas.drawRRect('),
+        contains('ink.style = PaintingStyle.stroke'),
+        isNot(contains('PathMetric')),
+        isNot(contains('Path()')),
+      ]),
+    );
+  });
+
+  test('when generating an animated trim curve, it should extract the visible path segment', () {
+    final source = File('test/fixtures/lotties/trim_path.json')
+        .readAsStringSync()
+        .replaceFirst('"i": [[0, 0], [0, 0]]', '"i": [[0, 0], [-12, 20]]');
     final animation = LottieParser.parse(source);
 
     final code = GeneratorFixture.build(animation, 'assets/lotties/trim_path.json').generateWidgetClass();

@@ -1,4 +1,5 @@
 import type { Geometry, PathData, PathProperty, Point, Primitive } from "./model.js";
+import { svgNumber } from "./number.js";
 import { animated, type Matrix, scalar, segment, vector } from "./sample.js";
 
 /** Cubic path with absolute incoming and outgoing control points per vertex. */
@@ -45,7 +46,7 @@ function ellipse(x: number, y: number, rx: number, ry: number): Path {
   return path;
 }
 
-function rectangle(x: number, y: number, rx: number, ry: number, radius: number): Path {
+export function rectangle(x: number, y: number, rx: number, ry: number, radius: number): Path {
   const path: Path = { v: [], i: [], o: [], c: true };
   const left = x - rx;
   const right = x + rx;
@@ -139,7 +140,7 @@ export function geometry(shape: Geometry, time: number): Path {
 }
 
 function coordinates([x, y]: Point, transform?: Matrix) {
-  if (!transform) return `${x},${y}`;
+  if (!transform) return `${svgNumber(x)},${svgNumber(y)}`;
   const [a, b, c, d, tx, ty] = transform;
   // Compound shapes bake their relative group transforms into the path.
   const px = Math.round((a * x + c * y + tx) * 100) / 100;

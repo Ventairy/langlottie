@@ -7,6 +7,7 @@ import type {
   SplitPosition,
   Transform,
 } from "./model.js";
+import { svgNumber } from "./number.js";
 
 export type Matrix = readonly [number, number, number, number, number, number];
 
@@ -31,6 +32,11 @@ export function animated(property: Property<unknown> | SplitPosition | undefined
   if (!property) return false;
   if (isSplit(property)) return animated(property.x) || animated(property.y);
   return property.a === 1 || isTimeline(property.k);
+}
+
+/** Opacity is sampled independently and never affects a child's matrix. */
+export function transformMoves({ a, p, s, r }: Transform = {}) {
+  return animated(a) || animated(p) || animated(s) || animated(r);
 }
 
 function interval<T>({ k: keys }: Property<T>, time: number): Interval<T> {
@@ -150,6 +156,15 @@ export function vector(
 
 const identity: Matrix = [1, 0, 0, 1, 0, 0];
 
+// Computing an outer contour or a relative transform is safe only when
+// projecting back into the drawing's coordinate system is well conditioned.
+export function inverse([a, b, c, d, x, y]: Matrix): Matrix | undefined {
+  const det = a * d - b * c;
+  const scale = Math.max(Math.abs(a), Math.abs(b), Math.abs(c), Math.abs(d), 1);
+  if (Math.abs(det) < 1e-8 * scale * scale) return;
+  return [d / det, -b / det, -c / det, a / det, (c * y - d * x) / det, (b * x - a * y) / det];
+}
+
 export function multiply(parent: Matrix, local: Matrix): Matrix {
   const [a, b, c, d, e, f] = parent;
   const [x, y, z, w, tx, ty] = local;
@@ -189,5 +204,5 @@ export function transform(ks: Transform | undefined, time: number): Matrix {
 }
 
 export function matrixString(matrix: Matrix): string {
-  return `matrix(${matrix.join(",")})`;
+  return `matrix(${matrix.map(svgNumber).join(",")})`;
 }

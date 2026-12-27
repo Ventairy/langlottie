@@ -1,6 +1,6 @@
 //! One byte protocol for the native and WebAssembly build hosts. Each host copies
 //! its input into an owned allocation and releases both buffers after decoding.
-use crate::{CompileError, CompileResult};
+use crate::{normalize, CompileError, Target};
 use std::{slice, str};
 
 #[no_mangle]
@@ -22,7 +22,7 @@ pub unsafe extern "C" fn ll_free(ptr: *mut u8, len: u32) {
 #[no_mangle]
 pub unsafe extern "C" fn ll_compile(ptr: *const u8, len: u32) -> *mut u8 {
     let input = unsafe { slice::from_raw_parts(ptr, len as usize) };
-    encode(input, crate::compile)
+    encode(input, Target::Dart)
 }
 
 /// Compile for the web with the same byte protocol as the native generator.
@@ -31,21 +31,38 @@ pub unsafe extern "C" fn ll_compile(ptr: *const u8, len: u32) -> *mut u8 {
 #[no_mangle]
 pub unsafe extern "C" fn ll_compile_web(ptr: *const u8, len: u32) -> *mut u8 {
     let input = unsafe { slice::from_raw_parts(ptr, len as usize) };
-    encode(input, crate::compile_web)
+    encode(input, Target::Web)
 }
 
-fn encode(input: &[u8], compile: fn(&str) -> CompileResult<String>) -> *mut u8 {
+fn encode(input: &[u8], target: Target) -> *mut u8 {
+    const HEADER: usize = 5;
+    // Serialize straight into the host buffer. The normalized file is usually
+    // close to its source size, except for computed motion samples.
     let result = str::from_utf8(input)
         .map_err(|_| CompileError::from("Expected UTF-8 Lottie JSON"))
-        .and_then(compile);
-    let (status, message) = match result {
-        Ok(model) => (0, model),
-        Err(CompileError::Invalid(message)) => (1, message),
-        Err(CompileError::Unsupported(message)) => (2, message),
+        .and_then(|source| normalize(source, target))
+        .and_then(|model| {
+            let mut bytes = Vec::with_capacity(HEADER + input.len());
+            bytes.resize(HEADER, 0);
+            serde_json::to_writer(&mut bytes, &model)
+                .map_err(|error| CompileError::Invalid(error.to_string()))?;
+            Ok(bytes)
+        });
+    let mut output = match result {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            let (status, message) = match error {
+                CompileError::Invalid(message) => (1, message),
+                CompileError::Unsupported(message) => (2, message),
+            };
+            let mut bytes = Vec::with_capacity(HEADER + message.len());
+            bytes.resize(HEADER, 0);
+            bytes[4] = status;
+            bytes.extend_from_slice(message.as_bytes());
+            bytes
+        }
     };
-    let mut output = Vec::with_capacity(5 + message.len());
-    output.extend_from_slice(&(message.len() as u32).to_le_bytes());
-    output.push(status);
-    output.extend_from_slice(message.as_bytes());
+    let length = (output.len() - HEADER) as u32;
+    output[..4].copy_from_slice(&length.to_le_bytes());
     Box::into_raw(output.into_boxed_slice()).cast()
 }

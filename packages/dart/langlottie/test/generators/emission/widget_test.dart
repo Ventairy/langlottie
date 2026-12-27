@@ -191,14 +191,30 @@ void main() {
   });
 
   test('when generating automatic playback, it should keep the painter attached while the controller is paused', () {
-    final code = GeneratorFixture.sample().generateWidgetClass();
+    final code = GeneratorFixture.jobCards.generateWidgetClass();
 
     expect(
       code,
       allOf(
-        contains('animationProgress: widget.progress ?? _controller!,'),
+        contains('final progress = widget.progress ?? _controller!;'),
+        contains('animationProgress: progress,'),
         isNot(contains('animationProgress: _shouldAnimate() ? _controller : null,')),
       ),
+    );
+  });
+
+  test('a parent rebuild reuses the painter when all paint inputs are identical', () {
+    expect(
+      GeneratorFixture.sample().generateWidgetClass(),
+      stringContainsInOrder([
+        'widget.progress ?? const AlwaysStoppedAnimation<double>(0)',
+        'identical(current._animationProgress, progress)',
+        'current._canvasRect.width == width && current._canvasRect.height == height',
+        'current.overrides._matches(widget.overrides)',
+        'current.clip == widget.clip',
+        'return _artwork;',
+        'final painter = _TestPainter(',
+      ]),
     );
   });
 

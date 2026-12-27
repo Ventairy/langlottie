@@ -109,9 +109,12 @@ Read playback state directly from the element.
 
 Listen for `ready` when the timeline loads, `frame` on playback ticks,
 `finish` after the last tick of a one-shot, and `error` if loading fails.
-The original exception is available as `event.error`.
+The original exception is available as `event.error`. Wait for the custom
+element to be defined before subscribing to `frame` so the player knows
+to deliver continuous updates.
 
 ```ts
+await customElements.whenDefined("astro-lottie");
 const player = document.querySelector("astro-lottie");
 if (player) {
   player.addEventListener("frame", () => {
@@ -122,6 +125,30 @@ if (player) {
 
 While reduced motion is enabled, the component shows `stillFrame` and
 remembers the playback position, including manual seeks.
+
+## Playback cost
+
+The compiler looks for drawings that can move independently. When the
+browser supports the resulting effects, Web Animations plays those layers
+at the source frame boundaries. A repeating animation made entirely of
+these effects can run without a JavaScript callback on every refresh.
+
+For short path sequences, the player can reveal individual poses from a
+shared vector sheet. It considers the display size, pixel density and
+nearby animations before allocating surfaces. When a full sheet would
+cost too much, eligible solid paths can use a small canvas that redraws
+only when the pose changes. The player loads this helper on demand.
+
+Other drawings use the SVG timeline. The renderer changes only the
+attributes needed for the current pose and can sleep through long holds.
+If a resize makes a surface too large, the player keeps playing while it
+loads the SVG timeline and switches at the current position.
+
+Set dimensions on `<astro-lottie>` and use its methods and events to
+control playback. The first frame is ordinary inline SVG. Playback can
+move the artwork into a shadow root and split it across multiple layers.
+Use `currentFrame` to check progress. A `frame` listener on the player
+requests continuous updates during playback, so remove it when done.
 
 ## Compilation
 
@@ -134,6 +161,6 @@ If any configured animation uses an unsupported feature, Astro reports its
 component name and source path. Validation includes every configured animation,
 even those you have yet to import. Fix the asset and run sync again.
 
-The generated code contains the initial SVG and a separate, dynamically
-imported motion module. Playback in the browser needs no Lottie player or
-Rust runtime.
+The initial SVG ships with the page. The component imports the selected
+playback module as it approaches the viewport. Playback needs no Lottie
+player or Rust runtime.

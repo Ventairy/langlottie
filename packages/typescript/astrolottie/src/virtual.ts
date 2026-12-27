@@ -24,6 +24,7 @@ export function virtualModules(
   for (const [name, animation] of animations) {
     modules.set(`${name}.astro`, animation.component(name));
     modules.set(`${name}.motion.js`, animation.motion);
+    if (animation.layers) modules.set(`${name}.layers.js`, animation.layers);
   }
 
   const imports = new Map<string, Set<string>>();

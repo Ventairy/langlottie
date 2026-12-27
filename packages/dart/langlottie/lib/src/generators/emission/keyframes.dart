@@ -72,6 +72,10 @@ extension _KeyframeEvaluation on _WidgetWriter {
       final a = x[i];
       final b = y[i];
       if (a.start != b.start || a.end != b.end || !_sameTiming(a, b)) return false;
+      if (a.motionSamples.length != b.motionSamples.length) return false;
+      for (var j = 0; j < a.motionSamples.length; j++) {
+        if (a.motionSamples[j] != b.motionSamples[j]) return false;
+      }
     }
     return true;
   }

@@ -28,6 +28,13 @@ instance so clip paths, masks and gradients resolve within the right drawing.
 Use letters, digits, hyphens or underscores. Preserve the generated
 `data-ll` attributes and element order.
 
+Framework integrations can request `compile(source, { layers: true })`.
+The result keeps the same `svg` and `timeline` and may include a `layers`
+plan. The plan describes independently animated drawings, the source
+elements they use, and any SVG attributes that still need updates.
+Use the complete timeline when a plan is absent or the browser cannot
+play its effects. AstroLottie handles this selection automatically.
+
 ## Draw a frame
 
 Import only the runtime entry point in the browser. Bind the timeline to the

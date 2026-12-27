@@ -32,39 +32,33 @@ CompiledLottie compileLottie({
 
 /// Source and requirements for a generated Flutter widget.
 final class CompiledLottie {
-  CompiledLottie._(LottieGenerator generator)
-    : widgetClassName = generator.widgetClassName,
-      widgetSource = generator.generateWidgetClass(),
-      params = generator.params,
-      requiresGradient = generator.requiresGradient,
-      requiresLottieBackdrop = generator.requiresLottieBackdrop,
-      requiresImageFilter = generator.requiresImageFilter,
-      requiresPathMetrics = generator.requiresPathMetrics,
-      requiresTypedData = generator.requiresTypedData;
+  CompiledLottie._(this._generator);
+
+  final LottieGenerator _generator;
 
   /// Dart declarations for the widget, painter and its private helpers.
-  final String widgetSource;
+  String get widgetSource => _generator.generateWidgetClass();
 
   /// The exact class name used in [widgetSource].
-  final String widgetClassName;
+  String get widgetClassName => _generator.widgetClassName;
 
   /// Constructor metadata for integrations generating their own accessors.
-  final List<WidgetParameter> params;
+  List<WidgetParameter> get params => _generator.params;
 
   /// Whether the containing library needs dart:ui's Gradient.
-  final bool requiresGradient;
+  bool get requiresGradient => _generator.requiresGradient;
 
   /// Whether the generated painter uses the shared backdrop cache.
-  final bool requiresLottieBackdrop;
+  bool get requiresLottieBackdrop => _generator.requiresLottieBackdrop;
 
   /// Whether the containing library needs dart:ui's ImageFilter.
-  final bool requiresImageFilter;
+  bool get requiresImageFilter => _generator.requiresImageFilter;
 
   /// Whether the containing library needs dart:ui's PathMetric.
-  final bool requiresPathMetrics;
+  bool get requiresPathMetrics => _generator.requiresPathMetrics;
 
   /// Whether the containing library needs dart:typed_data.
-  final bool requiresTypedData;
+  bool get requiresTypedData => _generator.requiresTypedData;
 
   /// A self-contained Flutter library, including the playback declarations.
   ///

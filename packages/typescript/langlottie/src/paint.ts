@@ -74,6 +74,20 @@ function alignedStops(values: readonly number[], count: number) {
   return true;
 }
 
+// A fixed, single-color gradient is entirely described by its opacity ramp.
+// Repeating that color at the alpha stops avoids drawing the path again as a mask.
+function solidRamp(values: readonly number[], count: number) {
+  for (let offset = 4; offset < count * 4; offset += 4) {
+    if (
+      values[offset + 1] !== values[1] ||
+      values[offset + 2] !== values[2] ||
+      values[offset + 3] !== values[3]
+    )
+      return false;
+  }
+  return true;
+}
+
 function gradientFill(scene: Scene, path: SvgNode, style: Gradient) {
   const { p: count, k: property } = style.g;
   const moves = animated(property);
@@ -86,6 +100,13 @@ function gradientFill(scene: Scene, path: SvgNode, style: Gradient) {
   const id = scene.id();
   const colors = gradient(scene, style, id, path.clock);
   path.set("fill", `url(#${id})`).set("fill-opacity", scalar(style.o, 0, 100) / 100);
+  if (!moves && !shared && initial.length > split && solidRamp(initial, count)) {
+    const color = rgb(palette(property, 0), 1);
+    for (let i = split; i < initial.length; i += 2) {
+      colors.add("stop", { offset: offsets(i), "stop-color": color, "stop-opacity": alpha(i + 1) });
+    }
+    return;
+  }
   for (let i = 0; i < count; i++) {
     const color = (time: number) => rgb(palette(property, time), i * 4 + 1);
     const stop = colors.add("stop", {

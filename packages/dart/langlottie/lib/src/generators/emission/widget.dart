@@ -26,6 +26,15 @@ extension _WidgetDeclarations on _WidgetWriter {
       _line('  final Color? ${color.name};');
       _line();
     }
+    // A theme or localization builder may recreate the override object
+    // on every build even while the rendered values stay the same.
+    final values = [
+      for (final text in plan._customizations.textParams) text.name,
+      for (final color in plan._customizations.colorParams) color.name,
+    ];
+    _line('  bool _matches(${plan._overridesClassName} other) =>');
+    _line('      identical(this, other) ||');
+    _line('      ${values.map((name) => '$name == other.$name').join(' &&\n      ')};');
     _line('}');
     _line();
   }
@@ -69,13 +78,15 @@ extension _WidgetDeclarations on _WidgetWriter {
   void _writeStateClass() {
     final className = plan.widgetClassName;
     final baseName = plan._baseName;
-    final hasPainterResources = plan._hasPainterResources;
     _line('class _${baseName}State extends State<$className>');
     _line('    with SingleTickerProviderStateMixin, WidgetsBindingObserver,');
     _line('        _DotdartLottieAnimationState<$className> {');
     _line();
     _line('  _${baseName}Painter? _painter;');
-    if (plan.requiresLottieBackdrop) _line('  _DotdartLottieBackdrop? _backdrop;');
+    _line('  late Widget _artwork;');
+    for (final field in _imageFields) {
+      _line('  _DotdartLottieBackdrop? _$field;');
+    }
     _line();
     _line('  @override');
     _line('  double get lastPaintedProgress => _painter?._lastPaintedProgress ?? 0;');
@@ -92,6 +103,15 @@ extension _WidgetDeclarations on _WidgetWriter {
     _line('  @override');
     _line('  Animation<double>? get lottieProgress => widget.progress;');
     _line();
+    if (plan._still) {
+      _line('  @override');
+      _line('  bool get lottieHasMotion => false;');
+      _line();
+    } else if (plan._canSkipRepaints) {
+      _line('  @override');
+      _line('  double Function(double) get lottieHold => _${baseName}Painter._stillUntil;');
+      _line();
+    }
     _line('  @override');
     _line('  Duration get lottieDelay => widget.delay;');
     _line();
@@ -116,24 +136,31 @@ extension _WidgetDeclarations on _WidgetWriter {
 
     _line('  @override');
     _line('  Widget buildPainter({required double width, required double height}) {');
-    if (plan.requiresLottieBackdrop) {
-      final colors = {
-        for (final group in animation.layers.single.shapeGroups.reversed.take(plan._backdropGroups))
-          for (final item in group.items)
-            if (plan._customizations.colorByShape[item] case final param?) 'widget.overrides.${param.name}',
-      };
-      _line(
-        '    final density = MediaQuery.maybeDevicePixelRatioOf(context) ?? View.of(context).devicePixelRatio;',
-      );
-      _line('    _backdrop = _DotdartLottieBackdrop.resolve(');
-      _line('      previous: _backdrop, artwork: ($className, ${colors.join(', ')}),');
-      _line('      width: width * density, height: height * density,');
-      _line('      enabled: widget.clip && widget.progress is! AlwaysStoppedAnimation<double>,');
-      _line('    );');
+    final progress = plan._still ? 'const AlwaysStoppedAnimation<double>(0)' : '_controller!';
+    _line('    final progress = widget.progress ?? $progress;');
+    if (_usesDensity) {
+      _line('    final density = MediaQuery.maybeDevicePixelRatioOf(context) ?? View.of(context).devicePixelRatio;');
     }
+    _line('    final current = _painter;');
+    _line('    if (current != null &&');
+    _line('        identical(current._animationProgress, progress) &&');
+    _line('        current._canvasRect.width == width && current._canvasRect.height == height &&');
+    if (_usesDensity) _line('        current._density == density &&');
+    if (plan._hasOverrides) _line('        current.overrides._matches(widget.overrides) &&');
+    _line('        current.clip == widget.clip) {');
+    _line('      return _artwork;');
+    _line('    }');
+    _writeImageResolution();
     _line('    final painter = _${baseName}Painter(');
-    if (plan.requiresLottieBackdrop) _line('      backdrop: _backdrop,');
-    _line('      animationProgress: widget.progress ?? _controller!,');
+    for (final field in _imageFields) {
+      _line('      $field: _$field,');
+    }
+    if (_usesDensity) {
+      _line('      density: density,');
+      _line('      measureZoom: measureZoom,');
+    }
+    if (_textures.isNotEmpty) _line('      samples: samples,');
+    _line('      animationProgress: progress,');
     _line('      lastPaintedProgress: lastPaintedProgress,');
     _line('      canvasScaleX: width / $className._lottieWidth,');
     _line('      canvasScaleY: height / $className._lottieHeight,');
@@ -143,9 +170,9 @@ extension _WidgetDeclarations on _WidgetWriter {
       _line('      overrides: widget.overrides,');
     }
     _line('    );');
-    if (hasPainterResources) _line('    _painter?.disposeResources();');
+    if (_hasPainterResources) _line('    _painter?.disposeResources();');
     _line('    _painter = painter;');
-    _line('    return SizedBox.fromSize(');
+    _line('    return _artwork = SizedBox.fromSize(');
     _line('      size: Size(width, height),');
     _line('      child: RepaintBoundary(');
     _line('        child: CustomPaint(');
@@ -155,12 +182,14 @@ extension _WidgetDeclarations on _WidgetWriter {
     _line('      ),');
     _line('    );');
     _line('  }');
-    if (hasPainterResources || plan.requiresLottieBackdrop) {
+    if (_hasPainterResources || _imageFields.isNotEmpty) {
       _line();
       _line('  @override');
       _line('  void dispose() {');
-      if (plan.requiresLottieBackdrop) _line('    _backdrop?.release();');
-      if (hasPainterResources) _line('    _painter?.disposeResources();');
+      for (final field in _imageFields) {
+        _line('    _$field?.release();');
+      }
+      if (_hasPainterResources) _line('    _painter?.disposeResources();');
       _line('    super.dispose();');
       _line('  }');
     }

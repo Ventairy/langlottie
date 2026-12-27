@@ -33,24 +33,14 @@ extension _GroupDrawing on _WidgetWriter {
       );
       return;
     }
-    if (plan.requiresLottieBackdrop) {
-      _line('    final backdrop = _backdrop;');
-      _line('    if (backdrop == null) {');
-      _line('      _drawBackdrop(canvas);');
-      _line('    } else {');
-      _line('      const bounds = Rect.fromLTWH(0,0,${animation.width},${animation.height});');
-      _line('      if (!backdrop.drawIfReady(canvas, bounds)) {');
-      _line('        backdrop.prepare(canvas, bounds, _drawBackdrop);');
-      _line('      }');
-      _line('    }');
+    var from = layer.shapeGroups.length - 1;
+    final run = plan._backdropGroups;
+    if (run != null && run.entry.index == layerIndex) {
+      _writeFlatGroups(layer, layerIndex, renderMode: renderMode, from: from, through: run.last + 1);
+      _writeBackdropCall();
+      from = run.first - 1;
     }
-    _writeFlatGroups(
-      layer,
-      layerIndex,
-      renderMode: renderMode,
-      from: layer.shapeGroups.length - plan._backdropGroups - 1,
-      through: 0,
-    );
+    _writeFlatGroups(layer, layerIndex, renderMode: renderMode, from: from, through: 0);
   }
 
   void _writeFlatGroups(
@@ -60,6 +50,7 @@ extension _GroupDrawing on _WidgetWriter {
     required int from,
     required int through,
   }) {
+    if (from < through) return;
     final prefixes = _flatGroupTransformPrefixes(layer, layerIndex);
     final active = <LottieGroupTransform>[];
     for (var groupIndex = from; groupIndex >= through; groupIndex--) {
@@ -87,6 +78,7 @@ extension _GroupDrawing on _WidgetWriter {
   }
 
   void _writeGroupTransform(LottieGroupTransform transform, String prefix) {
+    if (!_hasGroupGeometryTransform(transform)) return;
     final x = _groupPosition(transform.animatedPositionX, fallback: transform.positionX, method: '${prefix}X');
     final y = _groupPosition(transform.animatedPositionY, fallback: transform.positionY, method: '${prefix}Y');
     if (x != '0' || y != '0') _line('    canvas.translate($x, $y);');
@@ -182,6 +174,11 @@ extension _GroupDrawing on _WidgetWriter {
     required double groupOpacity,
     required _LottieRenderMode renderMode,
   }) {
+    final id = '${layerIndex}_$groupIndex';
+    if (_capsules.contains(id)) {
+      _writeCapsule(id, parts.stroke!, groupOpacity, renderMode);
+      return;
+    }
     if (parts._compoundFill) {
       _writeDrawCompoundFillPath(
         parts,
@@ -206,6 +203,10 @@ extension _GroupDrawing on _WidgetWriter {
     for (final (index, shape) in parts.shapes.indexed) {
       final suffix = '${groupIndex}_$index';
       final name = '${layerIndex}_$suffix';
+      if (renderMode == _LottieRenderMode.normal && shape is LottiePath && paints.singleOrNull is LottieFill) {
+        final fill = paints.single as LottieFill;
+        if (fill.palette == null && _writeMorphFill(name, shape, fill, groupOpacity)) continue;
+      }
       final geometry = switch (shape) {
         LottieRect() => _rectDraw(shape, name: '_rrect$name', suffix: suffix),
         LottieEllipse() => _ellipseDraw(shape, name: '_ellipseRect$name', suffix: suffix),
@@ -220,6 +221,7 @@ extension _GroupDrawing on _WidgetWriter {
         draw: geometry.draw,
         suffix: suffix,
         staticGeometry: geometry.fixed,
+        textureScale: paints.length == 1 && shape is LottiePath ? _textureScale(layerIndex, groupIndex, [shape]) : null,
       );
     }
   }
@@ -227,12 +229,10 @@ extension _GroupDrawing on _WidgetWriter {
   bool _hasGroupGeometryTransform(LottieGroupTransform transform) {
     return (transform.animatedPositionX?.changes ?? false) ||
         (transform.animatedPositionY?.changes ?? false) ||
-        (transform.animatedPositionX?.initialValue ?? transform.positionX) != 0 ||
-        (transform.animatedPositionY?.initialValue ?? transform.positionY) != 0 ||
+        (transform.animatedPositionX?.initialValue ?? transform.positionX) != transform.anchorX ||
+        (transform.animatedPositionY?.initialValue ?? transform.positionY) != transform.anchorY ||
         transform.animatedRotation != null ||
         transform.rotation != 0 ||
-        transform.hasScale ||
-        transform.anchorX != 0 ||
-        transform.anchorY != 0;
+        transform.hasScale;
   }
 }

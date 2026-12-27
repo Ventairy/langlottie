@@ -39,6 +39,26 @@ fn reports_invalid_json_and_root_fields() {
 }
 
 #[test]
+fn distinguishes_compiler_keys_from_text_and_handles_json_escapes() {
+    for compile in [compile, compile_web] {
+        for field in ["llMotion", r"ll\u004dotion", r"\u006c\u006cMotion"] {
+            let source = animation(json!([{"ty": 3, "ks": {"p": {"k": [{"reserved": []}]}}}]));
+            let invalid = source.to_string().replace("reserved", field);
+            assert!(compile(&invalid)
+                .unwrap_err()
+                .message()
+                .contains("Reserved compiler field llMotion"));
+        }
+        let named = animation(json!([{"ty": 3, "nm": "llMotion"}]));
+        let output = compile(&named.to_string()).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&output).unwrap()["layers"][0]["nm"],
+            "llMotion"
+        );
+    }
+}
+
+#[test]
 fn makes_defaults_explicit_without_rounding_frames_or_changing_layer_order() {
     let result = model(json!({
         "fr": 29.97002997002997, "w": 100, "h": 120, "op": 59.85,

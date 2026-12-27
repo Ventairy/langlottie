@@ -25,26 +25,34 @@ pub(crate) enum Target {
 
 /// Return a normalized composition or a diagnostic identifying the source field.
 pub fn compile(source: &str) -> CompileResult<String> {
-    normalize(source, Target::Dart)
+    serialize(source, Target::Dart)
 }
 
 /// Validate against the web target, which also draws embedded WebP layers
 /// and supports keyframed time remapping on nested compositions.
 pub fn compile_web(source: &str) -> CompileResult<String> {
-    normalize(source, Target::Web)
+    serialize(source, Target::Web)
 }
 
-fn normalize(source: &str, target: Target) -> CompileResult<String> {
+fn serialize(source: &str, target: Target) -> CompileResult<String> {
+    serde_json::to_string(&normalize(source, target)?)
+        .map_err(|error| CompileError::Invalid(error.to_string()))
+}
+
+fn normalize(source: &str, target: Target) -> CompileResult<Value> {
     let mut document: Value =
         serde_json::from_str(source).map_err(|error| format!("Invalid JSON at $: {error}"))?;
+    // Most files cannot contain this compiler-only key. Check the parsed tree
+    // when it could occur literally or through JSON's Unicode escapes.
+    if source.contains("llMotion") || source.contains("\\u") {
+        reject_internal_data(&document)?;
+    }
     prepare(&mut document)?;
     layers::validate(&document, target)?;
-    serde_json::to_string(&document).map_err(|error| CompileError::Invalid(error.to_string()))
+    Ok(document)
 }
 
 fn prepare(document: &mut Value) -> Result<(), String> {
-    // Motion tables are compiler output. Authored values must never override them.
-    reject_internal_data(document)?;
     let root = document
         .as_object_mut()
         .ok_or("Expected the Lottie file root to be a JSON object.")?;

@@ -1,8 +1,10 @@
+import { svgNumber } from "./number.js";
+import { type Clip, type Pose, planLayers } from "./presentation/plan.js";
 import type { Track } from "./runtime.js";
 
 type Literal = string | number | null;
 type Sample = (time: number) => Literal;
-type Value = Literal | Sample;
+type Value = Literal | Sample | { clock: Clock; sample: Sample };
 type Attributes = Record<string, Value>;
 
 // A null time means the enclosing composition is hidden at this frame.
@@ -10,6 +12,8 @@ export type Clock = (frame: number) => number | null;
 
 export class SvgNode {
   readonly children: SvgNode[] = [];
+  motionGroup = false;
+  clip?: Clip;
   content = "";
 
   constructor(
@@ -51,7 +55,7 @@ function literal(value: Literal) {
   if (value === null) return null;
   if (typeof value === "number" && !Number.isFinite(value))
     throw new TypeError("Non-finite SVG attribute");
-  return String(value);
+  return typeof value === "number" ? svgNumber(value) : value;
 }
 
 /** Evaluate one attribute at its composition's local time. Only changes
@@ -80,14 +84,16 @@ export class Scene {
   readonly #clips = new Map<string, string>();
   #nextId = 0;
 
-  constructor(width: number, height: number) {
+  constructor(
+    readonly width: number,
+    readonly height: number,
+  ) {
     this.root = new SvgNode("svg", {
       xmlns: "http://www.w3.org/2000/svg",
       viewBox: `0 0 ${width} ${height}`,
       width,
       height,
-      style:
-        "width: 100%; height: 100%; transform: translate3d(0,0,0); content-visibility: visible;",
+      style: "width: 100%; height: 100%; content-visibility: visible;",
       preserveAspectRatio: "xMidYMid meet",
     });
     this.#defs = this.root.add("defs");
@@ -102,6 +108,7 @@ export class Scene {
   }
 
   clip(target: SvgNode, width: number, height: number) {
+    target.clip = { width, height };
     const bounds = `${width}x${height}`;
     let id = this.#clips.get(bounds);
     if (!id) {
@@ -119,7 +126,11 @@ export class Scene {
     const paths = new Map<string, SvgNode[]>();
     function collect(node: SvgNode) {
       const { d } = node.attributes;
-      if (node.tag === "path" && typeof d === "string" && d.length > 120) {
+      // A sheet of dash phases must also work when there are no other
+      // drawings to host shared <defs>. Leave its source path self-contained.
+      const offset = node.attributes["stroke-dashoffset"];
+      const movingDashes = typeof offset === "function" || (offset && typeof offset === "object");
+      if (node.tag === "path" && typeof d === "string" && d.length > 120 && !movingDashes) {
         const instances = paths.get(d);
         if (instances) instances.push(node);
         else paths.set(d, [node]);
@@ -137,14 +148,22 @@ export class Scene {
     return references;
   }
 
-  compile(frames: number, fps: number) {
+  compile(frames: number, fps: number, layers = false) {
     const tracks: Track[] = [];
+    const poses = layers ? new Map<SvgNode, Pose>() : undefined;
+    const root = this.root;
+    let hasOverlay = false;
     const references = this.#sharePaths();
     let index = 0;
+    let groups = 0;
 
     function initialValue(node: SvgNode, attribute: string, value: Value) {
-      if (typeof value !== "function") return literal(value);
-      const keys = sample(value, node.clock, frames);
+      if (value === null || typeof value === "string" || typeof value === "number")
+        return literal(value);
+      const keys =
+        typeof value === "function"
+          ? sample(value, node.clock, frames)
+          : sample(value.sample, value.clock, frames);
       if (keys.starts.length > 1) tracks.push({ node: index, attribute, ...keys });
       return keys.values[0];
     }
@@ -152,20 +171,48 @@ export class Scene {
     // Emit in document order so the runtime can bind by index without an ID lookup.
     function serialize(node: SvgNode): string {
       const before = tracks.length;
+      const initial: Record<string, string> = {};
       const href = references.get(node);
       const tag = href ? "use" : node.tag;
       let output = href ? `<use href="${href}"` : `<${tag}`;
       for (const [attribute, value] of Object.entries(node.attributes)) {
         if (href && attribute === "d") continue;
         const first = initialValue(node, attribute, value);
-        if (first != null) output += ` ${attribute}="${escapeXml(first)}"`;
+        if (first != null) {
+          if (poses && node.tag === "g") initial[attribute] = first;
+          output += ` ${attribute}="${escapeXml(first)}"`;
+        }
       }
-      if (tracks.length > before) {
+      const animated = tracks.length > before;
+      if (animated) {
         output += ' data-ll=""';
         index++;
       }
-      return `${output}>${escapeXml(node.content)}${node.children.map(serialize).join("")}</${tag}>`;
+      const own = tracks.length;
+      const movingClip = !!(node.clip && "path" in node.clip && poses?.has(node.clip.path));
+      if (node.tag === "g" && (animated || movingClip)) groups++;
+      const subgroups = groups;
+      const children = node.children.map(serialize).join("");
+      if (poses && (node.tag === "g" || animated)) {
+        poses.set(node, {
+          initial,
+          reference: href !== undefined,
+          tracks: tracks.slice(before, own),
+          descendants: groups > subgroups || movingClip,
+        });
+      }
+      // A moving group with fixed descendants can composite independently
+      // of the artwork behind it. Other layers should share the browser's surface.
+      if (node.motionGroup && animated && tracks.length === before + 1) {
+        output += ' data-ll-plane=""';
+        hasOverlay = true;
+      }
+      if (node === root && hasOverlay) output += ' data-ll-plane=""';
+      return `${output}>${escapeXml(node.content)}${children}</${tag}>`;
     }
-    return { svg: serialize(this.root), timeline: { frames, fps, tracks } };
+    const svg = serialize(this.root);
+    const timeline = { frames, fps, tracks };
+    const plan = poses && planLayers(this, poses, timeline);
+    return plan ? { svg, timeline, layers: plan } : { svg, timeline };
   }
 }

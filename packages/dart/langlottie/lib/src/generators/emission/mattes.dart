@@ -8,7 +8,8 @@ extension _MatteCompositing on _WidgetWriter {
     _LottieRenderMode renderMode = _LottieRenderMode.normal,
   }) {
     final entries = plan._stack(compositionId);
-    for (var index = entries.length - 1; index >= 0; index--) {
+    final recorded = compositionId == null ? plan._backdropLayers.length : 0;
+    for (var index = entries.length - recorded - 1; index >= 0; index--) {
       final target = entries[index];
       final matte = target.layer.matte;
       if (matte == LottieMatte.none) {
@@ -96,22 +97,55 @@ extension _MatteCompositing on _WidgetWriter {
   }) {
     final bounds = 'matteBounds${target.index}';
     final paint = renderMode == _LottieRenderMode.erase ? '_invertedAlphaPaint' : '_matteContentPaint';
-    _line('${indent}final $bounds = canvas.getLocalClipBounds();');
-    _line('${indent}canvas.saveLayer($bounds, $paint);');
-    _writeLayerCall(target, frame: frame, opacity: opacity, indent: indent);
+    final cutouts = matte == LottieMatte.invertedAlpha && renderMode == _LottieRenderMode.normal
+        ? plan._strokeCutouts(target.layer, source.layer)
+        : null;
+    final gradient =
+        matte == LottieMatte.alpha && renderMode == _LottieRenderMode.normal && target.compositionId == null
+        ? _gradientPair(target, source)
+        : null;
+    if (gradient != null) {
+      final id = 'gradient${target.index}';
+      _textures[id] = gradient;
+      _line('${indent}if (!_drawGradient${target.index}(canvas, $frame)) {');
+    } else if (cutouts != null) {
+      _cutouts[source] = cutouts;
+      final condition = _opaqueCutouts(cutouts);
+      final texture = plan._cutoutTexture(target, cutouts);
+      if (texture == null) {
+        _line('${indent}if ($condition) {');
+      } else {
+        _cutoutTextures[source] = texture;
+        final id = source.index;
+        _line('${indent}if ($condition && _fits(canvas, _mask$id)) {');
+        _line('$indent  _drawMasked$id(canvas, $frame, $opacity);');
+        _line('$indent} else if ($condition) {');
+      }
+      _line('$indent  canvas.save();');
+      _line('$indent  _clip${source.index}(canvas, $frame, canvas.getLocalClipBounds().inflate(1));');
+      _writeLayerCall(target, frame: frame, opacity: opacity, indent: '$indent  ');
+      _line('$indent  canvas.restore();');
+      _line('$indent} else {');
+    }
+    final fastPath = gradient != null || cutouts != null;
+    final body = fastPath ? '$indent  ' : indent;
+    _line('${body}final $bounds = canvas.getLocalClipBounds();');
+    _line('${body}canvas.saveLayer($bounds, $paint);');
+    _writeLayerCall(target, frame: frame, opacity: opacity, indent: body);
 
     // An isolated source needs its own layer so all its shapes are blended as one.
     final eraseDirectly = matte == LottieMatte.invertedAlpha && _mattes.eraseEntries.contains(source);
-    if (!eraseDirectly) _line('${indent}canvas.saveLayer($bounds, _${matte.name}Paint);');
+    if (!eraseDirectly) _line('${body}canvas.saveLayer($bounds, _${matte.name}Paint);');
     _writeLayerCall(
       source,
       frame: frame,
       opacity: '1',
       renderMode: eraseDirectly ? _LottieRenderMode.erase : _LottieRenderMode.normal,
-      indent: indent,
+      indent: body,
     );
-    if (!eraseDirectly) _line('${indent}canvas.restore();');
-    _line('${indent}canvas.restore();');
+    if (!eraseDirectly) _line('${body}canvas.restore();');
+    _line('${body}canvas.restore();');
+    if (fastPath) _line('$indent}');
   }
 
   void _writeLayerResult(

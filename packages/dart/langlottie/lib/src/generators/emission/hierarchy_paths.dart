@@ -95,6 +95,7 @@ extension _HierarchyPaths on _WidgetWriter {
     required int rotatingId,
     required LottieGroupTransform transform,
   }) {
+    _writeRotationMask(paint, layerIndex, name, rotatingId, transform);
     _line('  final Matrix4 ${name}Matrix = Matrix4.identity();');
     _line('  final Path ${name}Value = Path();');
     _line('  double? ${name}Angle;');

@@ -112,6 +112,32 @@ test("a hidden layer restores its initial style on replay", () => {
   assert.equal(artwork.style.display, "none");
 });
 
+test("only visibility ticks outside a layer's active interval, including nested paints", () => {
+  const source = JSON.parse(rectangle({ ip: 12, op: 14 }));
+  const [layer] = source.layers;
+  layer.shapes[1].c = {
+    a: 1,
+    k: [
+      { t: 10, s: [1, 0, 0, 1] },
+      { t: 15, s: [0, 0, 1, 1] },
+    ],
+  };
+  const { svg, timeline } = compile(JSON.stringify(source));
+  const tracks = Object.fromEntries(timeline.tracks.map((track) => [track.attribute, track]));
+  assert.deepEqual(tracks.style.starts, [0, 2, 4]);
+  assert.deepEqual(tracks.fill.starts, [0, 3]);
+  assert.deepEqual(tracks.opacity.starts, [0, 3]);
+  const element = JSDOM.fragment(svg).querySelector("svg");
+  const path = element.querySelector("path[fill]");
+  const seek = createRenderer(element, timeline);
+  seek(5);
+  assert.equal(path.parentElement.style.display, "none");
+  seek(2);
+  assert.equal(path.getAttribute("fill"), "rgb(153,0,102)");
+  seek(3);
+  assert.equal(path.getAttribute("fill"), "rgb(102,0,153)");
+});
+
 test("a nested composition can hold, advance and rewind its own clock in seconds", () => {
   const document = JSON.parse(rectangle());
   const [child] = document.layers;

@@ -2,6 +2,18 @@ import 'package:langlottie/langlottie.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('ancestor transforms compose from the logical root into a reusable matrix', () {
+    expect(
+      LottieSupport.lottieAnimationStateMixin(),
+      allOf(
+        contains('late final _placement = Matrix4.identity();'),
+        contains('_place(node, _placement..setIdentity());'),
+        contains('if (parent == null || parent.parent == null) return;'),
+        contains('_place(parent, result);\n    parent.applyPaintTransform(child, result);'),
+      ),
+    );
+  });
+
   final lifecycle = LottieSupport.lottieAnimationStateMixin();
 
   test('when automatic playback is enabled, it should respect either platform motion preference', () {
@@ -61,6 +73,23 @@ void main() {
         '_externallyControlled = true;',
         'else if (_externallyControlled)',
         '_controller!.value = lastPaintedProgress;',
+      ]),
+    );
+  });
+
+  test('a shared namespace limits large images and many small tiles independently', () {
+    expect(
+      LottieSupport.lottieBackdrop(),
+      stringContainsInOrder([
+        'static const _maxPixels = _maxSide * _maxSide;',
+        'static const _maxEntries = 64;',
+        'final shared = _live[key];',
+        'final budget = wholeLayer ? _maxPixels * 2 : _maxPixels;',
+        'final limit = wholeLayer ? _maxPixels : _maxPixels ~/ 4;',
+        'area > limit',
+        '_pixels + area > budget',
+        '_live.length >= _maxEntries',
+        '_pixels += area;',
       ]),
     );
   });
