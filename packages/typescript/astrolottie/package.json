@@ -1,6 +1,6 @@
 {
   "name": "@ventairy/astrolottie",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Generate Astro components for Lottie animations with an inline SVG first frame.",
   "license": "MIT",
   "author": "Ventairy (https://ventairy.com)",

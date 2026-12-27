@@ -1,6 +1,6 @@
 {
   "name": "langlottie",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Compile Lottie animations into inline SVG and browser playback tracks at build time.",
   "type": "module",
   "license": "MIT",
