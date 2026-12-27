@@ -72,8 +72,13 @@ extension _HierarchyDrawing on _WidgetWriter {
       case final LottieFill fill:
         final opacity = _fmt(fill.opacity / 100 * groupOpacity);
         final setup = _fillSetup(fill, 'layerOpacity * $opacity');
-        _line('    final treeFillPaint${groupId}_${entry.itemIndex} = $fillPaint$setup;');
-        _line('    canvas.drawPath($pathName, treeFillPaint${groupId}_${entry.itemIndex});');
+        final paint = 'treeFillPaint${groupId}_${entry.itemIndex}';
+        _line('    final $paint = $fillPaint$setup;');
+        if (_rotationMasks.contains(name)) {
+          _line('    ${name}Draw(canvas, frame, $paint);');
+        } else {
+          _line('    canvas.drawPath($pathName, $paint);');
+        }
       case final LottieStroke stroke:
         _writeStroke(
           stroke,

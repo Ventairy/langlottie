@@ -45,6 +45,7 @@ extension _ShapePainting on _WidgetWriter {
     required String path,
     required String suffix,
     required bool staticGeometry,
+    double? textureScale,
     String? draw,
     String? strokeUnits,
     String prefix = '',
@@ -56,7 +57,14 @@ extension _ShapePainting on _WidgetWriter {
         final opacity = _fmt(paint.opacity / 100 * groupOpacity);
         final setup = _fillSetup(paint, 'layerOpacity * $opacity');
         _line('    final $name = ${renderMode.fillPaint}$setup;');
-        _line('    ${draw ?? 'canvas.drawPath($path'}, $name);');
+        if (textureScale != null &&
+            staticGeometry &&
+            renderMode == _LottieRenderMode.normal &&
+            paint.palette?.geometry == null) {
+          _writePathTexture(path, paint, name, textureScale);
+        } else {
+          _line('    ${draw ?? 'canvas.drawPath($path'}, $name);');
+        }
       } else if (paint is LottieStroke) {
         final name = prefix.isEmpty ? 'strokePaint$suffix' : '${prefix}StrokePaint$suffix';
         _writeStroke(
@@ -74,6 +82,9 @@ extension _ShapePainting on _WidgetWriter {
     }
   }
 
+  String _strokeScalar(LottieAnimatedScalar animation) =>
+      _strokeScalars.putIfAbsent(animation, () => '_strokeScalar${_strokeScalars.length}');
+
   void _writeStroke(
     LottieStroke stroke,
     double groupOpacity, {
@@ -88,13 +99,13 @@ extension _ShapePainting on _WidgetWriter {
     var width = _fmt(stroke.width);
     // Resolve opacity first so fully transparent strokes skip all remaining work.
     if (stroke.animatedOpacity case final animation?) {
-      final name = _strokeScalars.putIfAbsent(animation, () => '_strokeScalar${_strokeScalars.length}');
+      final name = _strokeScalar(animation);
       _line('    final ${paint}Opacity = $name(frame);');
       _line('    if (${paint}Opacity > 0) {');
       opacity = '${paint}Opacity * ${_fmt(groupOpacity / 100)}';
     }
     if (stroke.animatedWidth case final animation?) {
-      final name = _strokeScalars.putIfAbsent(animation, () => '_strokeScalar${_strokeScalars.length}');
+      final name = _strokeScalar(animation);
       width = '${paint}Width';
       _line('    final $width = $name(frame);');
       _line('    if ($width > 0) {');
@@ -108,7 +119,13 @@ extension _ShapePainting on _WidgetWriter {
     if (stroke.dashLengths.isEmpty) {
       _line('    ${draw ?? 'canvas.drawPath($path'}, $paint);');
     } else {
-      _writeDashedStroke(stroke, path: path, paint: paint, staticGeometry: staticGeometry);
+      _writeDashedStroke(
+        stroke,
+        path: path,
+        paint: paint,
+        staticGeometry: staticGeometry,
+        allowTexture: renderMode == _LottieRenderMode.normal && strokeUnits == null && groupOpacity == 1,
+      );
     }
     if (stroke.animatedWidth != null) _line('    }');
     if (stroke.animatedOpacity != null) _line('    }');

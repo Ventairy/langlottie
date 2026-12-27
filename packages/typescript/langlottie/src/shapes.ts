@@ -9,6 +9,7 @@ import {
   multiply,
   scalar,
   transform,
+  transformMoves,
   vector,
 } from "./sample.js";
 import { trim } from "./trim.js";
@@ -54,13 +55,37 @@ function collect(items: Shape[], transforms: Transform[], contours: Contour[], m
   }
 }
 
-function transformMoves({ a, p, s, r }: Transform) {
-  return animated(a) || animated(p) || animated(s) || animated(r);
-}
-
 function geometryMoves(shape: Geometry) {
   if (shape.ty === "sh") return animated(shape.ks);
   return animated(shape.p) || animated(shape.s) || animated(shape.r);
+}
+
+// A solid ellipse or square-corner rectangle keeps the same contour as
+// it grows. A gradient, stroke, rounded corner or trim has its own scale
+// in user space and must stay on the original geometry path.
+function movingPrimitive(scene: Scene, node: SvgNode, items: Shape[]) {
+  const [shape, fill, last] = items;
+  if (
+    items.length > 3 ||
+    (last && last.ty !== "tr") ||
+    (shape?.ty !== "el" && shape?.ty !== "rc") ||
+    fill?.ty !== "fl" ||
+    !geometryMoves(shape) ||
+    animated(shape.r) ||
+    scalar(shape.r, 0) !== 0
+  )
+    return false;
+  const unit = geometry({ ty: shape.ty, d: shape.d, s: { k: [2, 2] } }, 0);
+  const size = shape.s;
+  const position = shape.p;
+  function placement(time: number) {
+    const [x = 0, y = 0] = vector(position, time);
+    const [width = 0, height = 0] = vector(size, time);
+    return matrixString([width / 2, 0, 0, height / 2, x, y]);
+  }
+  const group = node.add("g", { transform: placement });
+  paint(scene, group.add("path", { d: pathString(unit) }), fill);
+  return true;
 }
 
 function outline(items: Shape[], localTrim?: Trim) {
@@ -152,6 +177,7 @@ export function shapes(scene: Scene, parent: SvgNode, items: Shape[]): void {
     repeat(scene, node, items, repeater);
     return;
   }
+  if (movingPrimitive(scene, node, items)) return;
 
   const modifier = items.find((item) => item.ty === "tm");
   let path: ReturnType<typeof outline>;

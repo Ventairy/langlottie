@@ -1,17 +1,33 @@
 part of '../lottie_generator.dart';
 
 extension _DashPaths on _WidgetWriter {
+  bool get _usesDashMetrics => _dashedPaths.keys.any((key) => !_contours.containsKey(key.path));
+
   void _writeDashedStroke(
     LottieStroke stroke, {
     required String path,
     required String paint,
     required bool staticGeometry,
+    required bool allowTexture,
   }) {
     final key = (stroke: stroke, path: path, staticGeometry: staticGeometry);
     final name = _dashedPaths.putIfAbsent(key, () => '_dash${_dashedPaths.length}');
     final reference = staticGeometry
         ? ((stroke.dashOffset?.changes ?? false) ? '$name(frame)' : name)
         : '$name($path.computeMetrics(), frame)';
+    final contour = _contours[path];
+    if (allowTexture && contour != null) {
+      final atlas = _dashAtlases[name] ?? _planDashAtlas(contour, stroke);
+      if (atlas != null) {
+        _dashAtlases[name] = atlas;
+        _line('    if (layerOpacity == 1 && _fits(canvas, ${name}Tiles)) {');
+        _line('      ${name}Batch(canvas, frame);');
+        _line('    } else {');
+        _line('      canvas.drawPath($reference, $paint);');
+        _line('    }');
+        return;
+      }
+    }
     _line('    canvas.drawPath($reference, $paint);');
   }
 
@@ -42,11 +58,14 @@ extension _DashPaths on _WidgetWriter {
       }
 
       _line('  final Path ${name}Buffer = Path();');
+      final contour = _contours[geometry.path];
       if (geometry.staticGeometry) {
-        _line(
-          '  static final List<PathMetric> ${name}Metrics = '
-          '${geometry.path}.computeMetrics().toList(growable: false);',
-        );
+        if (contour == null) {
+          _line(
+            '  static final List<PathMetric> ${name}Metrics = '
+            '${geometry.path}.computeMetrics().toList(growable: false);',
+          );
+        }
         _line('  double ${name}Phase = double.nan;');
         _line('  Path $name(double frame) {');
         _line('    final phase = ${name}Offset(frame) % $period;');
@@ -59,12 +78,22 @@ extension _DashPaths on _WidgetWriter {
             : _dashLiteral((offset?.initialValue ?? 0) % cycle);
         _line('    final phase = $phase;');
       }
-      final metrics = geometry.staticGeometry ? '${name}Metrics' : 'metrics';
-      _line('    return _buildDashes(${name}Buffer..reset(), $metrics, $pattern, $period, phase);');
+      if (contour != null) {
+        _writeContour(name, contour, pattern, period);
+      } else {
+        final metrics = geometry.staticGeometry ? '${name}Metrics' : 'metrics';
+        _line('    return _buildDashes(${name}Buffer..reset(), $metrics, $pattern, $period, phase);');
+      }
       _line('  }');
       _line();
+      if (_dashAtlases[name] case final atlas?) {
+        _writeDashBatch(name, stroke, contour!, period, atlas);
+      }
     }
 
+    if (_dashAtlases.isNotEmpty) _writeDashInstances();
+    if (_contours.isNotEmpty) _writeDashSegments();
+    if (!_usesDashMetrics) return;
     _line('''
   static Path _buildDashes(
     Path result,

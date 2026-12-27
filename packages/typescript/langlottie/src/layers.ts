@@ -1,5 +1,6 @@
 import { type Clock, Scene, type SvgNode } from "./drawing.js";
 import { geometry, pathString } from "./geometry.js";
+import { clipMatte, matte } from "./matte.js";
 import type {
   Asset,
   Bounds,
@@ -10,7 +11,8 @@ import type {
   Mask,
   Precomposition,
 } from "./model.js";
-import { matrixString, multiply, scalar, transform } from "./sample.js";
+import { hierarchy, matrix, type Placement, placement, sharedMotion } from "./placement.js";
+import { animated, scalar } from "./sample.js";
 import { shapes } from "./shapes.js";
 import { text } from "./text.js";
 
@@ -41,47 +43,21 @@ function mask(scene: Scene, group: SvgNode, masks: Mask[]) {
   group.set("clip-path", `url(#${id})`);
 }
 
-function matte(scene: Scene, parent: SvgNode, bounds: Bounds, inverted: boolean) {
-  const id = scene.id();
-  const mask = scene.definition("mask", { id, "mask-type": "alpha" });
-  const target = parent.add("g", { mask: `url(#${id})` });
-  if (!inverted) return { target, stencil: mask };
-  // Invert the alpha across the full composition, including the transparent
-  // area outside the matte's own bounds.
-  const filter = scene.id();
-  scene
-    .definition("filter", { id: filter, x: "0%", y: "0%", width: "100%", height: "100%" })
-    .add("feComponentTransfer", { in: "SourceGraphic" })
-    .add("feFuncA", { type: "table", tableValues: "1 0" });
-  const stencil = mask.add("g", { filter: `url(#${filter})` });
-  stencil.add("rect", { width: bounds.w, height: bounds.h, opacity: 0 });
-  return { target, stencil };
-}
-
-function hierarchy(layer: Layer, indexed: Map<number, Layer>) {
-  const chain: Layer[] = [];
-  let ancestor = layer.parent;
-  while (ancestor != null) {
-    const parent = indexed.get(ancestor);
-    if (!parent) throw new Error(`Missing parent layer ${ancestor}`);
-    chain.push(parent);
-    ancestor = parent.parent;
-  }
-  return (time: number) => {
-    let matrix = transform(layer.ks, time);
-    for (const parent of chain) matrix = multiply(transform(parent.ks, time), matrix);
-    return matrixString(matrix);
-  };
-}
-
 function visible(layer: Layer, time: number) {
   return time >= layer.ip && time < layer.op;
+}
+
+function activeClock(layer: Layer, parent: Clock): Clock {
+  return (frame) => {
+    const time = parent(frame);
+    return time !== null && visible(layer, time) ? time : null;
+  };
 }
 
 function localClock(layer: Layer & Precomposition, parent: Clock, fps: number): Clock {
   return (frame) => {
     const time = parent(frame);
-    if (time === null || !visible(layer, time)) return null;
+    if (time === null) return null;
     if (!layer.tm) return (time - layer.st) / layer.sr;
     // Remapped time is in seconds. The out-point is exclusive.
     const mapped = scalar(layer.tm, time) * fps;
@@ -94,8 +70,14 @@ class CompositionRenderer {
   readonly fonts: Map<string, Font>;
   readonly assets: Map<string, Asset>;
   readonly fps: number;
+  readonly #rootTime: (frame: number) => number;
+  readonly #lastTime: number;
+  readonly #frames: number;
 
-  constructor(model: Composition) {
+  constructor(model: Composition, frames: number) {
+    this.#frames = frames;
+    this.#rootTime = (frame) => frame + model.ip;
+    this.#lastTime = this.#rootTime(frames - 1);
     this.scene = new Scene(model.w, model.h);
     this.fps = model.fr;
     this.fonts = new Map(model.fonts?.list.map((font) => [font.fName, font]));
@@ -103,7 +85,7 @@ class CompositionRenderer {
     for (const asset of model.assets) if ("p" in asset) validateImage(asset);
   }
 
-  draw(parent: SvgNode, bounds: Bounds, layers: Layer[], clock: Clock) {
+  draw(parent: SvgNode, bounds: Bounds, layers: Layer[], clock: Clock = this.#rootTime) {
     const indexed = new Map<number, Layer>();
     for (const layer of layers) if (layer.ind != null) indexed.set(layer.ind, layer);
 
@@ -112,30 +94,67 @@ class CompositionRenderer {
     for (let index = layers.length - 1; index >= 0; index--) {
       const layer = layers[index];
       if (!layer) throw new Error(`Missing layer ${index}`);
+      const shared = sharedMotion(layers, index, indexed);
+      if (shared) {
+        const { owner, front } = shared;
+        const transform = placement(hierarchy(owner, indexed));
+        const group = parent.add("g", { transform }, clock);
+        group.motionGroup = clock === this.#rootTime;
+        for (let i = index; i >= front; i--) {
+          const member = layers[i];
+          if (member) this.#layer(member, group, clock, member === owner ? null : matrix(member));
+        }
+        index = front;
+        continue;
+      }
       if (!layer.tt) {
-        this.#layer(layer, parent, indexed, clock);
+        this.#layer(layer, parent, clock, hierarchy(layer, indexed));
         continue;
       }
       const source = layers[--index];
       if (!source) throw new Error("Missing matte layer");
+      const clip = clipMatte(
+        this.scene,
+        parent,
+        source,
+        layer,
+        indexed,
+        bounds,
+        clock,
+        this.#frames,
+      );
+      if (clip) {
+        this.#layer(layer, clip, clock, hierarchy(layer, indexed));
+        continue;
+      }
       const { target, stencil } = matte(this.scene, parent, bounds, layer.tt === 2);
-      this.#layer(source, stencil, indexed, clock);
-      this.#layer(layer, target, indexed, clock);
+      this.#layer(source, stencil, clock, hierarchy(source, indexed));
+      this.#layer(layer, target, clock, hierarchy(layer, indexed));
     }
   }
 
-  #layer(layer: Layer, container: SvgNode, indexed: Map<number, Layer>, clock: Clock) {
+  #layer(layer: Layer, container: SvgNode, clock: Clock, pose: Placement | null) {
     // Null layers participate only in the parent chain.
     if (layer.ty === 3) return;
-    const placement = hierarchy(layer, indexed);
+    const transform = pose && placement(pose);
+    const alpha = layer.ks?.o;
+    // Nested clocks can stop or reverse. Only the root is guaranteed to
+    // advance through the entire interval in source-frame order.
+    const entire =
+      clock === this.#rootTime && layer.ip <= this.#rootTime(0) && layer.op > this.#lastTime;
+    const display = (time: number) => (visible(layer, time) ? "display: block;" : "display: none;");
+    const opacity = (time: number) => scalar(alpha, time, 100) / 100;
+    // Only visibility itself follows the enclosing clock. Skip every hidden
+    // sample of the layer, its descendants and their paint definitions.
+    const active = entire ? clock : activeClock(layer, clock);
     const group = container.add(
       "g",
       {
-        style: (time) => (visible(layer, time) ? "display: block;" : "display: none;"),
-        transform: (time) => (visible(layer, time) ? placement(time) : null),
-        opacity: (time) => (visible(layer, time) ? scalar(layer.ks?.o, time, 100) / 100 : null),
+        style: entire ? "display: block;" : { clock, sample: display },
+        transform,
+        opacity: animated(alpha) ? opacity : opacity(0),
       },
-      clock,
+      active,
     );
     if (layer.masksProperties?.length) mask(this.scene, group, layer.masksProperties);
 
@@ -164,18 +183,18 @@ class CompositionRenderer {
         }
         const content = layer.masksProperties?.length ? group.add("g") : group;
         this.scene.clip(content, w, h);
-        this.draw(content, { w, h }, asset.layers, localClock(layer, clock, this.fps));
+        this.draw(content, { w, h }, asset.layers, localClock(layer, active, this.fps));
       }
     }
   }
 }
 
-export function render(model: Composition) {
+export function render(model: Composition, layers = false) {
   const frames = Math.floor(model.op - model.ip);
   if (frames < 1 || frames > 36_000) throw new RangeError("Expected between 1 and 36000 frames");
-  const renderer = new CompositionRenderer(model);
+  const renderer = new CompositionRenderer(model, frames);
   const root = renderer.scene.root.add("g");
   renderer.scene.clip(root, model.w, model.h);
-  renderer.draw(root, model, model.layers, (frame) => frame + model.ip);
-  return renderer.scene.compile(frames, model.fr);
+  renderer.draw(root, model, model.layers);
+  return renderer.scene.compile(frames, model.fr, layers);
 }

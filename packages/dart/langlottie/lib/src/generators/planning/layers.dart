@@ -2,6 +2,17 @@ part of '../lottie_generator.dart';
 
 /// Resolve visible compositions and parent chains in the original layer order.
 extension _CompositionLayers on LottieGenerator {
+  bool _hasIdentityPlacement(LottieLayer layer) {
+    bool fixed(LottieAnimatedScalar? property, double fallback, double value) =>
+        property == null ? fallback == value : !property.changes && property.initialValue == value;
+    return fixed(layer.positionX, 0, layer.anchorX ?? 0) &&
+        fixed(layer.positionY, 0, layer.anchorY ?? 0) &&
+        fixed(layer.rotation, 0, 0) &&
+        fixed(layer.scaleX, 100, 100) &&
+        fixed(layer.scaleY, 100, 100) &&
+        fixed(layer.opacity, 100, 100);
+  }
+
   List<_LayerEntry> _collectLayers() {
     final result = <_LayerEntry>[];
     for (final layer in animation.layers) {

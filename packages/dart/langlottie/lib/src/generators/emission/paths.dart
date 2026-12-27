@@ -42,6 +42,14 @@ extension _PathDeclarations on _WidgetWriter {
           if (plan._isDefinitelyEmptyGroup(group)) continue;
           final parts = plan._groupParts(group);
           final hasRenderablePaint = parts.fill != null || parts.stroke != null;
+          if (_measureRoundLine(parts) case final line?) {
+            final id = '${layerIdx}_$groupIdx';
+            if (parts.trim != null) {
+              _trimLines[id] = line;
+              continue;
+            }
+            if (_writeCapsuleData(id, line, parts.stroke!)) continue;
+          }
           final compoundStroke = parts._compoundStroke;
           final smallStroke =
               compoundStroke &&
@@ -52,13 +60,19 @@ extension _PathDeclarations on _WidgetWriter {
           var shapeIndex = 0;
           for (final item in group.items) {
             if (item is LottiePath && hasRenderablePaint) {
-              _writePathDeclaration(
-                '_path${layerIdx}_${groupIdx}_$shapeIndex',
-                item,
-                pathsByCommands,
-                trackRevision: compound,
-                straightStroke: smallStroke,
-              );
+              final name = '_path${layerIdx}_${groupIdx}_$shapeIndex';
+              final contour = _dashContour(parts, item);
+              if (contour != null) {
+                _contours['_$name'] = contour;
+              } else {
+                _writePathDeclaration(
+                  name,
+                  item,
+                  pathsByCommands,
+                  trackRevision: compound,
+                  straightStroke: smallStroke,
+                );
+              }
             }
             if (item is! LottieFill &&
                 item is! LottieStroke &&
@@ -137,9 +151,9 @@ extension _PathDeclarations on _WidgetWriter {
     return commands.toString();
   }
 
-  String _controlPoint(List<double> vertex, List<double> tangent) {
-    // Round each exported component before adding it, as for static vertices.
-    String axis(int i) => _fmt(double.parse(_fmt(vertex[i])) + double.parse(_fmt(tangent[i])));
-    return '${axis(0)}, ${axis(1)}';
-  }
+  // Round each exported component before adding it, as for static vertices.
+  String _controlAxis(double vertex, double tangent) => _fmt(double.parse(_fmt(vertex)) + double.parse(_fmt(tangent)));
+
+  String _controlPoint(List<double> vertex, List<double> tangent) =>
+      '${_controlAxis(vertex[0], tangent[0])}, ${_controlAxis(vertex[1], tangent[1])}';
 }

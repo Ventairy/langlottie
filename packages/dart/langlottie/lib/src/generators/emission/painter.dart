@@ -1,13 +1,38 @@
 part of '../lottie_generator.dart';
 
+typedef _Drawing = ({String resources, String stack, String methods});
+
 extension _PainterDeclarations on _WidgetWriter {
-  void _writePainterClass() {
-    _line('class _${plan._baseName}Painter extends CustomPainter {');
-    _writePainterFields();
+  _Drawing _drawingSource() {
+    // Drawing commands discover which optional resources the host and paint
+    // method need. Emit both only once the entire layer stack is known.
     _writePaintFields();
     _writePainterResources();
-    _writePaintMethod();
+    final resources = _takeSource();
+    _writeLayerStack(compositionId: null, frame: 'frame', opacity: '1');
+    final stack = _takeSource();
     _writeDrawingMethods();
+    _writeCutouts();
+    _writePathTextures();
+    _writeGradientMattes();
+    _writeMeshes();
+    return (resources: resources, stack: stack, methods: _takeSource());
+  }
+
+  String _takeSource() {
+    final source = _source.toString();
+    _source.clear();
+    return source;
+  }
+
+  void _writePainterClass(_Drawing drawing) {
+    final filter = plan._canSkipRepaints ? ' with ChangeNotifier' : '';
+    _line('class _${plan._baseName}Painter extends CustomPainter$filter {');
+    _writePainterFields();
+    if (plan._canSkipRepaints) _writeHoldFilter();
+    _source.write(drawing.resources);
+    _writePaintMethod(drawing.stack);
+    _source.write(drawing.methods);
     _writePainterLifecycle();
     _line('}');
     _line();
@@ -16,7 +41,14 @@ extension _PainterDeclarations on _WidgetWriter {
   void _writePainterFields() {
     final baseName = plan._baseName;
     _line('  _${baseName}Painter({');
-    if (plan.requiresLottieBackdrop) _line('    required this._backdrop,');
+    for (final field in _imageFields) {
+      _line('    required this._$field,');
+    }
+    if (_usesDensity) {
+      _line('    required this._density,');
+      _line('    required this._measureZoom,');
+    }
+    if (_textures.isNotEmpty) _line('    required this._samples,');
     _line('    required this._lastPaintedProgress,');
     _line('    required this._canvasScaleX,');
     _line('    required this._canvasScaleY,');
@@ -26,10 +58,14 @@ extension _PainterDeclarations on _WidgetWriter {
       _line('    required this.overrides,');
     }
     _line('    required this._animationProgress,');
-    _line('  }) : super(repaint: _animationProgress);');
+    _line(plan._holds.isEmpty ? '  }) : super(repaint: _animationProgress);' : '  });');
     _line();
 
-    if (plan.requiresLottieBackdrop) _line('  final _DotdartLottieBackdrop? _backdrop;');
+    for (final field in _imageFields) {
+      _line('  final _DotdartLottieBackdrop? _$field;');
+    }
+    _writeTextureFields();
+    if (_hasRecordings) _writeFixedLayerCache();
     _line('  double _lastPaintedProgress;');
     _line('  final double _canvasScaleX;');
     _line('  final double _canvasScaleY;');
@@ -105,12 +141,11 @@ extension _PainterDeclarations on _WidgetWriter {
     _writeTextPainterData();
 
     _writeEvalHelpers();
-    if (plan._hasTrim) {
-      _writeTrimPathHelpers();
-    }
+    if (_trimLines.isNotEmpty || _trimArcs.isNotEmpty || _bends.isNotEmpty) _writeTrimLookup();
+    if (_usesTrimMetrics) _writeTrimPathHelpers();
   }
 
-  void _writePaintMethod() {
+  void _writePaintMethod(String stack) {
     final className = plan.widgetClassName;
     _line('  @override');
     _line('  void paint(Canvas canvas, Size size) {');
@@ -120,17 +155,16 @@ extension _PainterDeclarations on _WidgetWriter {
         : '${animation.inPoint} + progress * $className._totalFrames';
     final lastVisibleFrame = (animation.outPoint - 0.000001).toString();
     _line('    final frame = math.min($lastVisibleFrame, $frameExpression);');
+    if (_usesDensity) _line('    _measuredZoom = null;');
     _line();
     _line('    canvas.save();');
     _line('    if (clip) canvas.clipRect(_canvasRect);');
     _line('    canvas.scale(_canvasScaleX, _canvasScaleY);');
     _line();
 
-    _writeLayerStack(
-      compositionId: null,
-      frame: 'frame',
-      opacity: '1',
-    );
+    if (plan._backdropLayers.isNotEmpty) _writeBackdropCall();
+    _source.write(stack);
+    if (_hasRecordings) _line('    _releaseHiddenLayers();');
 
     _line();
     _line('    canvas.restore();');
@@ -140,6 +174,7 @@ extension _PainterDeclarations on _WidgetWriter {
   }
 
   void _writeDrawingMethods() {
+    _writeFixedStacks();
     for (final entry in plan._renderLayers) {
       // Direct inverted mattes always call the erase method. A nested layer
       // may still need both modes when its composition is also drawn normally.
@@ -153,16 +188,21 @@ extension _PainterDeclarations on _WidgetWriter {
       );
     }
 
-    if (plan.requiresLottieBackdrop) {
-      final layer = animation.layers.single;
+    if (plan._backdropLayers.isNotEmpty) {
+      _line('  void _drawBackdrop(Canvas canvas) {');
+      for (final entry in plan._backdropLayers) {
+        _writeLayerCall(entry, frame: '${animation.inPoint}', opacity: '1');
+      }
+      _line('  }');
+    } else if (plan._backdropGroups case final run?) {
       _line('  void _drawBackdrop(Canvas canvas) {');
       _line('    const layerOpacity = 1.0;');
       _writeFlatGroups(
-        layer,
-        0,
+        run.entry.layer,
+        run.entry.index,
         renderMode: _LottieRenderMode.normal,
-        from: layer.shapeGroups.length - 1,
-        through: layer.shapeGroups.length - plan._backdropGroups,
+        from: run.last,
+        through: run.first,
       );
       _line('  }');
     }
@@ -182,16 +222,24 @@ extension _PainterDeclarations on _WidgetWriter {
     _line('        || oldDelegate._canvasScaleY != _canvasScaleY');
     _line('        || oldDelegate._canvasRect != _canvasRect');
     _line('        || oldDelegate.clip != clip');
-    if (plan.requiresLottieBackdrop) _line('        || oldDelegate._backdrop != _backdrop');
+    for (final field in _imageFields) {
+      _line('        || oldDelegate._$field != _$field');
+    }
+    if (_usesDensity) _line('        || oldDelegate._density != _density');
     if (plan._hasOverrides) {
-      _line('        || oldDelegate.overrides != overrides');
+      _line('        || !oldDelegate.overrides._matches(overrides)');
     }
 
     _line(';');
     _line('  }');
-    if (plan._hasPainterResources) {
+    if (_hasPainterResources) {
       _line();
       _line('  void disposeResources() {');
+      if (_hasRecordings) {
+        _line('    for (final layer in _previous.values.followedBy(_visible.values)) {');
+        _line('      layer.release();');
+        _line('    }');
+      }
       for (final entry in plan._renderTextLayers) {
         _line('    _textPainter${entry.index}?.dispose();');
       }

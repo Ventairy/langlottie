@@ -25,6 +25,30 @@ function draw(style, clock) {
   return { root, path: root.lastElementChild, seek: createRenderer(root, timeline) };
 }
 
+test("a uniform color with independent alpha stops uses a single ramp", () => {
+  const { root, path } = draw({
+    ty: "gf",
+    t: 1,
+    s: { k: [0, 0] },
+    e: { k: [10, 0] },
+    o: { k: 75 },
+    g: { p: 2, k: { k: [0, 1, 0.5, 0, 1, 1, 0.5, 0, 0, 1, 0.25, 0.5, 1, 0] } },
+  });
+  assert.equal(root.querySelector("mask"), null);
+  assert.equal(root.querySelectorAll("linearGradient").length, 1);
+  assert.equal(path.getAttribute("fill-opacity"), "0.75");
+  const stops = [...root.querySelectorAll("stop")];
+  assert.deepEqual(
+    stops.map((stop) => stop.getAttribute("offset")),
+    ["0%", "25%", "100%"],
+  );
+  assert.deepEqual(
+    stops.map((stop) => stop.getAttribute("stop-opacity")),
+    ["1", "0.5", "0"],
+  );
+  for (const stop of stops) assert.equal(stop.getAttribute("stop-color"), "rgb(255,128,0)");
+});
+
 test("even-odd solid fill combines channel alpha and path opacity", () => {
   const { path, seek } = draw({
     ty: "fl",

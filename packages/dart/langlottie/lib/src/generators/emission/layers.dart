@@ -13,6 +13,8 @@ extension _LayerDrawing on _WidgetWriter {
     if (layer.outPoint > layer.inPoint && !plan._hasCoveringParentVisibilityGuard(entry)) {
       _line('    if (frame < ${layer.inPoint} || frame >= ${layer.outPoint}) return;');
     }
+    final recording = _recordings.layers[index];
+    if (recording != null && renderMode == _LottieRenderMode.normal) _writeFixedLayer(recording);
 
     // Evaluate animated properties
     final hasOpacity = layer.opacity?.changes ?? false;
@@ -65,10 +67,7 @@ extension _LayerDrawing on _WidgetWriter {
     if (needsRestore) {
       _line('    canvas.save();');
     }
-    parents.forEach(_writeParentTransform);
-    if (hasTranslation) {
-      _line('    canvas.translate($posX, $posY);');
-    }
+    _writePlacements(parents, x: posX, y: posY);
 
     if (hasRotation) {
       _line('    canvas.rotate(rotation * math.pi / 180);');
@@ -94,18 +93,31 @@ extension _LayerDrawing on _WidgetWriter {
     final referenceId = layer.referenceId;
     if (referenceId != null) {
       final composition = animation.compositions[referenceId]!;
-      _line(
-        '    canvas.clipRect(const Rect.fromLTWH(0, 0, ${layer.width ?? composition.width}, ${layer.height ?? composition.height}));',
-      );
+      final bounds =
+          'const Rect.fromLTWH(0, 0, ${layer.width ?? composition.width}, ${layer.height ?? composition.height})';
+      // The clip is conservative. A miss skips an entire nested stack,
+      // including text layout and any lazy texture recordings.
+      if (composition.layers.length > 1 && _layerResolution(entry).changes) {
+        _line('    if (!canvas.getLocalClipBounds().overlaps($bounds)) {');
+        _line('      canvas.restore();');
+        _line('      return;');
+        _line('    }');
+      }
+      _line('    canvas.clipRect($bounds);');
       final childFrame = layer.startTime == 0 && layer.stretch == 1
           ? 'frame'
           : '(frame - ${_fmt(layer.startTime)}) / ${_fmt(layer.stretch)}';
-      _writeLayerStack(
-        compositionId: referenceId,
-        frame: childFrame,
-        opacity: 'layerOpacity',
-        renderMode: renderMode,
-      );
+      final stack = _recordings.stacks[referenceId];
+      if (stack != null && renderMode == _LottieRenderMode.normal) {
+        _line('    _composition${stack.index}(canvas, $childFrame, layerOpacity);');
+      } else {
+        _writeLayerStack(
+          compositionId: referenceId,
+          frame: childFrame,
+          opacity: 'layerOpacity',
+          renderMode: renderMode,
+        );
+      }
     } else if (layer.text != null) {
       if (renderMode == _LottieRenderMode.erase) {
         throw StateError('Text layers cannot use direct inverted-matte rendering.');
@@ -133,37 +145,51 @@ extension _LayerDrawing on _WidgetWriter {
     return plan._identifier('${renderMode.methodPrefix}_${entry.layer.name}_${entry.index}');
   }
 
-  void _writeParentTransform(_LayerEntry entry) {
-    final layer = entry.layer;
-    final index = entry.index;
-    final positionX = (layer.positionX?.changes ?? false)
-        ? '_keyframes${index}PositionX(frame)'
-        : _staticOrZero(layer.positionX);
-    final positionY = (layer.positionY?.changes ?? false)
-        ? '_keyframes${index}PositionY(frame)'
-        : _staticOrZero(layer.positionY);
-    final rotation = (layer.rotation?.changes ?? false)
-        ? '_keyframes${index}Rotation(frame)'
-        : _fmt(layer.rotation?.initialValue ?? 0);
-    final scaleX = (layer.scaleX?.changes ?? false)
-        ? '_keyframes${index}ScaleX(frame) / 100'
-        : _staticScaleOrOne(layer.scaleX);
-    final scaleY = (layer.scaleY?.changes ?? false)
-        ? '_keyframes${index}ScaleY(frame) / 100'
-        : _staticScaleOrOne(layer.scaleY);
-    final hasTranslation = positionX != '0' || positionY != '0';
-    final hasRotation = rotation != '0';
-    final hasScale = scaleX != '1' || scaleY != '1';
-    final hasAnchor = (layer.anchorX ?? 0) != 0 || (layer.anchorY ?? 0) != 0;
+  // A controller chain can carry the same movement through many children.
+  // Sum adjacent translations and keep the order around rotations and scales.
+  void _writePlacements(List<_LayerEntry> entries, {String x = '0', String y = '0'}) {
+    final dx = <String>[];
+    final dy = <String>[];
+    void translate(String x, String y) {
+      if (x != '0') dx.add(x);
+      if (y != '0') dy.add(y);
+    }
 
-    _line('    // Parent transform: ${_dartDocText(layer.name)}');
-    if (hasTranslation) _line('    canvas.translate($positionX, $positionY);');
-    if (hasRotation) _line('    canvas.rotate($rotation * math.pi / 180);');
-    if (hasScale) {
-      _line(_hasUniformLayerScale(layer) ? '    canvas.scale($scaleX);' : '    canvas.scale($scaleX, $scaleY);');
+    void flush() {
+      if (dx.isEmpty && dy.isEmpty) return;
+      String sum(List<String> terms) => terms.isEmpty ? '0' : terms.join(' + ');
+      _line('    canvas.translate(${sum(dx)}, ${sum(dy)});');
+      dx.clear();
+      dy.clear();
     }
-    if (hasAnchor) {
-      _line('    canvas.translate(${_fmt(-(layer.anchorX ?? 0))}, ${_fmt(-(layer.anchorY ?? 0))});');
+
+    for (final entry in entries) {
+      final layer = entry.layer;
+      final index = entry.index;
+      _line('    // Parent transform: ${_dartDocText(layer.name)}');
+      translate(
+        layer.positionX?.changes == true ? '_keyframes${index}PositionX(frame)' : _staticOrZero(layer.positionX),
+        layer.positionY?.changes == true ? '_keyframes${index}PositionY(frame)' : _staticOrZero(layer.positionY),
+      );
+      final rotation = layer.rotation?.changes == true
+          ? '_keyframes${index}Rotation(frame)'
+          : _fmt(layer.rotation?.initialValue ?? 0);
+      final scaleX = layer.scaleX?.changes == true
+          ? '_keyframes${index}ScaleX(frame) / 100'
+          : _staticScaleOrOne(layer.scaleX);
+      final scaleY = layer.scaleY?.changes == true
+          ? '_keyframes${index}ScaleY(frame) / 100'
+          : _staticScaleOrOne(layer.scaleY);
+      final scales = scaleX != '1' || scaleY != '1';
+      if (rotation != '0' || scales) flush();
+      if (rotation != '0') _line('    canvas.rotate($rotation * math.pi / 180);');
+      if (scales) {
+        _line(_hasUniformLayerScale(layer) ? '    canvas.scale($scaleX);' : '    canvas.scale($scaleX, $scaleY);');
+      }
+      translate(_fmt(-(layer.anchorX ?? 0)), _fmt(-(layer.anchorY ?? 0)));
+      if (rotation != '0' || scales) flush();
     }
+    translate(x, y);
+    flush();
   }
 }

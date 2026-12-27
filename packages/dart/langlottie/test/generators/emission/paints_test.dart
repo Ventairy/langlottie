@@ -71,21 +71,17 @@ void main() {
     expect((RegExp(r'Color\.lerp\(').allMatches(code).length, code.contains('_palette0Frame == frame')), (1, true));
   });
 
-  test('when a stroke has dashes and an animated offset, it should cache metrics and evaluate the offset', () {
+  test('a moving dash on a fixed contour should measure once at build time', () {
     final asset = File('test/fixtures/lotties/dashed_line.json');
     final animation = LottieParser.parse(asset.readAsStringSync());
     final generator = GeneratorFixture.build(animation, asset.path);
-    expect(
-      (generator.requiresPathMetrics, generator.generateWidgetClass()),
-      allOf(
-        predicate<(bool, String)>((result) => result.$1),
-        predicate<(bool, String)>(
-          (result) =>
-              result.$2.contains('static final List<PathMetric> _dash0Metrics') &&
-              result.$2.contains('_dash0Offset(frame)'),
-        ),
-      ),
-    );
+    final code = generator.generateWidgetClass();
+    expect(generator.requiresPathMetrics, isFalse);
+    expect(code, contains('_dash0Offset(frame)'));
+    expect(code, contains('return _drawDashes('));
+    expect(code, contains('path.cubicTo('));
+    expect(code, isNot(contains('extractPath(')));
+    expect(code, isNot(contains('computeMetrics(')));
   });
 
   test('when compiling color fills, it should cache the static shader and emit native animated colors', () {

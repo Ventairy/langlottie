@@ -1,6 +1,27 @@
 part of '../lottie_generator.dart';
 
 extension _TrimPaths on _WidgetWriter {
+  void _writeTrimLookup() {
+    _line('''
+  static double _trimSample(List<double> stops, double trim) {
+    if (trim <= 0) return stops[1];
+    if (trim >= 100) return stops.last;
+    var low = 1, high = stops.length ~/ 2 - 1;
+    while (low < high) {
+      final mid = (low + high) >> 1;
+      if (stops[mid * 2] < trim) {
+        low = mid + 1;
+      } else {
+        high = mid;
+      }
+    }
+    final i = low * 2;
+    final fraction = (trim - stops[i - 2]) / (stops[i] - stops[i - 2]);
+    return stops[i - 1] + fraction * (stops[i + 1] - stops[i - 1]);
+  }
+''');
+  }
+
   void _writeTrimPathHelpers() {
     _line('  static Path _trimPath(');
     _line('    Path source,');
@@ -154,6 +175,21 @@ extension _TrimPaths on _WidgetWriter {
       LottieTrimPathMode.sequential => 'true',
     };
     final suffix = '${layerIndex}_$groupIndex';
+    if (_trimLines[suffix] case final line?) {
+      _writeLineStroke(suffix, line, start, end, paints.single as LottieStroke, groupOpacity, renderMode);
+      return;
+    }
+    final useArc = _trimArcs.containsKey(suffix);
+    final useStrip = _strips.containsKey(suffix) && renderMode == _LottieRenderMode.normal;
+    final useBend = _bends.containsKey(suffix) && renderMode == _LottieRenderMode.normal;
+    if (useArc) {
+      _writeArcStroke(suffix, start, end, paints.single as LottieStroke, groupOpacity, renderMode);
+    } else if (useStrip) {
+      final color = _colorReference(paints.single as LottieStroke, 'layerOpacity * ${_fmt(groupOpacity)}');
+      _line('    if (!_strokeStrip$suffix(canvas, $end, $color)) {');
+    } else if (useBend) {
+      _line('    if (!_bend$suffix(canvas, frame, $end, layerOpacity * ${_fmt(groupOpacity)})) {');
+    }
     final totalLength = switch (trim.mode) {
       LottieTrimPathMode.parallel => '0',
       LottieTrimPathMode.sequential => '_trimTotalLength$suffix',
@@ -194,5 +230,6 @@ extension _TrimPaths on _WidgetWriter {
       prefix: 'trim',
       staticGeometry: false,
     );
+    if (useArc || useStrip || useBend) _line('    }');
   }
 }

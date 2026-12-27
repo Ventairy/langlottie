@@ -74,6 +74,7 @@ void main() {
         contains("text: overrides.jobCard01TextJobTitleText ?? 'Garçom'"),
         contains(r"text: overrides.jobCard01TextPayText ?? r'R$100/dia'"),
         contains('canvas.clipPath(__maskPath'),
+        contains('if (!canvas.getLocalClipBounds().overlaps(const Rect.fromLTWH(0, 0, 291, 353))) {'),
         contains('_drawJobCard01TextPostedTime'),
       ),
     );

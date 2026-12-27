@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import {
   mkdir,
   mkdtemp,
@@ -15,7 +16,6 @@ import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "astro";
 import { JSDOM } from "jsdom";
-import ts from "typescript";
 import astrolottie from "../dist/index.js";
 import { bouncingDot, bouncingImage, pixelWebP } from "./fixture.mjs";
 
@@ -88,6 +88,7 @@ import { Dot as AnimatedDot } from "virtual:astrolottie"
   await assert.rejects(readdir(app.file("src/gen")), { code: "ENOENT" });
   const scripts = await readdir(app.file("dist/_astro"));
   assert.ok(scripts.some((file) => file.includes("Dot.motion")));
+  assert.ok(scripts.some((file) => file.includes("Dot.layers")));
   assert.ok(
     !scripts.some((file) => file.includes("Unused") || file.endsWith(".webp")),
     scripts.join(", "),
@@ -97,6 +98,7 @@ import { Dot as AnimatedDot } from "virtual:astrolottie"
   const [automatic, manual] = instances;
   assert.equal(automatic.getAttribute("aria-label"), "Bouncing dot");
   assert.equal(automatic.dataset.lottieFrames, "12");
+  assert.equal(automatic.dataset.lottieEffects, "1");
   assert.equal(automatic.dataset.lottieStill, "11");
   assert.equal(automatic.dataset.lottieManual, undefined);
   assert.equal(automatic.dataset.lottieOnce, undefined);
@@ -237,20 +239,23 @@ for (const animation of [CoinFlip, RollingToggleOff, SelectUserAvatar, ThreeD]) 
 }
 `,
   );
-  const program = ts.createProgram([app.file(".astro/types.d.ts"), app.file("consumer.ts")], {
-    module: ts.ModuleKind.ESNext,
-    moduleResolution: ts.ModuleResolutionKind.Bundler,
-    target: ts.ScriptTarget.ESNext,
-    strict: true,
-    skipLibCheck: true,
-    noEmit: true,
-    types: [],
-  });
-  const diagnostics = ts.getPreEmitDiagnostics(program);
-  assert.deepEqual(
-    diagnostics.map((d) => d.messageText),
-    [],
+  await app.write(
+    "tsconfig.json",
+    JSON.stringify({
+      files: [".astro/types.d.ts", "consumer.ts"],
+      compilerOptions: {
+        module: "ESNext",
+        moduleResolution: "Bundler",
+        target: "ESNext",
+        strict: true,
+        skipLibCheck: true,
+        noEmit: true,
+        types: [],
+      },
+    }),
   );
+  const tsc = new URL("./bin/tsc", import.meta.resolve("typescript/package.json"));
+  execFileSync(process.execPath, [fileURLToPath(tsc)], { cwd: app.root, stdio: "inherit" });
 });
 
 test("different paths that infer the same name fail before any files are read", async (t) => {

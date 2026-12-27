@@ -24,14 +24,17 @@ Color _dotdartApplyOpacity(Color color, double opacity) {
 
 ''';
 
-  /// Emits a bounded cache of display-sized images for widgets with identical artwork.
+  /// Emits a bounded cache of shared artwork for live widgets.
   static String lottieBackdrop() => r'''
 class _DotdartLottieBackdrop {
   _DotdartLottieBackdrop(this._key, {required this._defer})
       : _source = Rect.fromLTWH(0, 0, _key.$2, _key.$3);
 
-  // Bound the total live pixel count per library, including size and color variants.
-  static const _maxPixels = 1024 * 1024;
+  // One library can contain many animations. Limit storage by pixels and
+  // leave room for small, shared tiles without retaining an unbounded map.
+  static const _maxSide = 1024;
+  static const _maxPixels = _maxSide * _maxSide;
+  static const _maxEntries = 64;
   static final _live = <(Object, double, double), _DotdartLottieBackdrop>{};
   static int _pixels = 0;
   static final _paint = Paint()..filterQuality = FilterQuality.low;
@@ -48,8 +51,9 @@ class _DotdartLottieBackdrop {
     required double width,
     required double height,
     required bool enabled,
+    bool wholeLayer = false,
   }) {
-    if (!enabled || width < 1 || height < 1 || width > 1024 || height > 1024) {
+    if (!enabled || width < 1 || height < 1 || width > _maxSide || height > _maxSide) {
       previous?.release();
       return null;
     }
@@ -62,7 +66,11 @@ class _DotdartLottieBackdrop {
       return shared;
     }
     final area = width.ceil() * height.ceil();
-    if (area > _maxPixels ~/ 4 || _pixels + area > _maxPixels || _live.length >= 16) {
+    // A full composition may need a second, equally sharp copy while the
+    // first one leaves the viewport. Both count against the same pool.
+    final budget = wholeLayer ? _maxPixels * 2 : _maxPixels;
+    final limit = wholeLayer ? _maxPixels : _maxPixels ~/ 4;
+    if (area > limit || _pixels + area > budget || _live.length >= _maxEntries) {
       return null;
     }
     _pixels += area;
@@ -78,6 +86,12 @@ class _DotdartLottieBackdrop {
     _image?.dispose();
   }
 
+  bool readyToRecord() {
+    if (!_defer) return true;
+    _defer = false;
+    return false;
+  }
+
   bool drawIfReady(Canvas canvas, Rect bounds) {
     final image = _image;
     if (image == null) return false;
@@ -85,23 +99,30 @@ class _DotdartLottieBackdrop {
     return true;
   }
 
-  // Round the storage dimensions only. Rounding the transform would resample
-  // edges even at the intended display size.
-  void prepare(Canvas canvas, Rect bounds, void Function(Canvas) render) {
-    if (_defer) {
-      _defer = false;
-      render(canvas);
-      return;
-    }
+  ui.Image image(void Function(Canvas) render) {
+    final cached = _image;
+    if (cached != null) return cached;
     final recorder = ui.PictureRecorder();
-    final target = Canvas(recorder)..scale(_source.width / bounds.width, _source.height / bounds.height);
-    render(target);
+    render(Canvas(recorder));
     final picture = recorder.endRecording();
     try {
-      _image = picture.toImageSync(_key.$2.ceil(), _key.$3.ceil());
+      return _image = picture.toImageSync(_key.$2.ceil(), _key.$3.ceil());
     } finally {
       picture.dispose();
     }
+  }
+
+  // Round the storage dimensions only. Rounding the transform would resample
+  // edges even at the intended display size.
+  void prepare(Canvas canvas, Rect bounds, void Function(Canvas) render) {
+    if (!readyToRecord()) {
+      render(canvas);
+      return;
+    }
+    image((target) {
+      target.scale(_source.width / bounds.width, _source.height / bounds.height);
+      render(target);
+    });
     drawIfReady(canvas, bounds);
   }
 }
@@ -116,6 +137,8 @@ mixin _DotdartLottieAnimationState<T extends StatefulWidget> on State<T>, Single
   double? get lottieWidgetWidth;
   double? get lottieWidgetHeight;
   Animation<double>? get lottieProgress;
+  bool get lottieHasMotion => true;
+  double Function(double)? get lottieHold => null;
   double get lastPaintedProgress;
   Duration get lottieDelay;
   Duration? get lottieDuration;
@@ -128,6 +151,30 @@ mixin _DotdartLottieAnimationState<T extends StatefulWidget> on State<T>, Single
 
   Widget buildPainter({required double width, required double height});
 
+  // A RepaintBoundary records in local coordinates. Follow the same path
+  // as getTransformTo(null), excluding the root's device pixel ratio.
+  // Reuse one matrix per state and the call stack for the ancestor path.
+  static void _place(RenderObject child, Matrix4 result) {
+    final parent = child.parent;
+    if (parent == null || parent.parent == null) return;
+    _place(parent, result);
+    parent.applyPaintTransform(child, result);
+  }
+
+  late final _placement = Matrix4.identity();
+
+  double measureZoom() {
+    final node = context.findRenderObject();
+    if (node == null || !node.attached) return 1;
+    _place(node, _placement..setIdentity());
+    final m = _placement.storage;
+    if (m[3] != 0 || m[7] != 0 || m[15] != 1) return double.infinity;
+    final x = m[0] * m[0] + m[1] * m[1];
+    final y = m[4] * m[4] + m[5] * m[5];
+    final skew = m[0] * m[4] + m[1] * m[5];
+    return math.sqrt(math.max(x, y) + skew.abs());
+  }
+
   AnimationController? _controller;
   bool _externallyControlled = false;
   Timer? _delayTimer;
@@ -136,12 +183,63 @@ mixin _DotdartLottieAnimationState<T extends StatefulWidget> on State<T>, Single
   LottiePlayback? _activePlayback;
   bool _hasCompletedInitialDelay = false;
   bool _canAnimateForLifecycle = true;
+  Timer? _wakeTimer;
+  Duration _sleepStart = Duration.zero;
+  late final void Function(bool) _mute;
+
+  // A muted Flutter ticker stops scheduling frames, but keeps elapsed
+  // time. The timer only wakes it; AnimationController owns the clock.
+  @override
+  createTicker(void Function(Duration) onTick) {
+    if (lottieHold == null) return super.createTicker(onTick);
+    final ticker = super.createTicker((elapsed) {
+      onTick(elapsed);
+      _sleepIfStill();
+    });
+    _mute = (mute) => ticker.muted = mute || !TickerMode.getValuesNotifier(context).value.enabled;
+    return ticker;
+  }
+
+  void _sleepIfStill() {
+    final controller = _controller!;
+    if (!controller.isAnimating || _wakeTimer != null) return;
+    final value = controller.value;
+    final until = lottieHold!(value);
+    if (until <= value) return;
+    final binding = WidgetsBinding.instance;
+    if (binding.platformDispatcher.accessibilityFeatures.disableAnimations) {
+      return;
+    }
+    final remaining = ((until - value) * _activeDuration!.inMicroseconds).floor();
+    if (remaining <= 80000) return;
+    // Resume two refreshes early at 60 Hz so the first changing pose is ready.
+    _sleepStart = binding.currentSystemFrameTimeStamp;
+    _mute(true);
+    _wakeTimer = Timer(Duration(microseconds: remaining - 34000), _wake);
+  }
+
+  void _wake() {
+    _wakeTimer?.cancel();
+    _wakeTimer = null;
+    _mute(false);
+  }
+
+  void _cancelHold() {
+    if (_wakeTimer == null) return;
+    _wake();
+    // An update can change duration or playback during the hold. Carry
+    // the elapsed part of the old timeline over to the new controller run.
+    final elapsed = WidgetsBinding.instance.currentSystemFrameTimeStamp - _sleepStart;
+    final controller = _controller!;
+    final value = controller.value + elapsed.inMicroseconds / _activeDuration!.inMicroseconds;
+    controller.value = _activePlayback == LottiePlayback.loop ? value % 1 : value;
+  }
 
   bool _shouldAnimate() {
     final disableAnimations = lottieRespectDisableAnimations &&
         ((MediaQuery.maybeDisableAnimationsOf(context) ?? false) ||
             (MediaQuery.maybeReduceMotionOf(context) ?? false));
-    return lottieProgress == null && _canAnimateForLifecycle && !disableAnimations;
+    return lottieHasMotion && lottieProgress == null && _canAnimateForLifecycle && !disableAnimations;
   }
 
   void _validateTiming() {
@@ -161,6 +259,7 @@ mixin _DotdartLottieAnimationState<T extends StatefulWidget> on State<T>, Single
         _activePlayback == lottiePlayback) {
       return;
     }
+    _cancelHold();
     controller.stop();
     controller.duration = duration;
     _activeDuration = duration;
@@ -181,9 +280,11 @@ mixin _DotdartLottieAnimationState<T extends StatefulWidget> on State<T>, Single
 
   void _syncController() {
     _validateTiming();
+    if (!lottieHasMotion) return;
     if (lottieProgress != null) {
       if (!_externallyControlled) {
         _cancelDelay();
+        _cancelHold();
         _controller?.stop();
         _hasCompletedInitialDelay = true;
         _externallyControlled = true;
@@ -204,6 +305,7 @@ mixin _DotdartLottieAnimationState<T extends StatefulWidget> on State<T>, Single
 
     if (!_shouldAnimate()) {
       _cancelDelay();
+      _cancelHold();
       _controller!.stop();
       return;
     }
@@ -257,6 +359,7 @@ mixin _DotdartLottieAnimationState<T extends StatefulWidget> on State<T>, Single
   void dispose() {
     if (_controller != null) WidgetsBinding.instance.removeObserver(this);
     _delayTimer?.cancel();
+    _wakeTimer?.cancel();
     _controller?.dispose();
     super.dispose();
   }

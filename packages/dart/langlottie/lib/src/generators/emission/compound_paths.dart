@@ -19,8 +19,24 @@ extension _CompoundPaths on _WidgetWriter {
         final compoundFill = parts._compoundFill;
         final compoundStroke = parts._compoundStroke;
         if (parts.trim != null) {
+          final id = '${layerIndex}_$groupIndex';
+          if (_trimLines[id] case final line?) {
+            _writeTrimLineData(id, line);
+            continue;
+          }
+          _usesTrimMetrics = true;
+          if (_fitTrimArc(parts) case final arc?) {
+            _trimArcs[id] = arc;
+            _writeArcData(id, arc);
+          } else if (_planStrokeStrip(parts) case final strip? when !_mattes.matteSources.contains(entry)) {
+            _strips[id] = strip;
+          }
           if (_usesSmallStrokeSpace(parts.shapes, parts.paints)) {
-            _scaledTrims.add('${layerIndex}_$groupIndex');
+            _scaledTrims.add(id);
+            if (!_mattes.matteSources.contains(entry)) {
+              final bend = _planStrokeBend(parts);
+              if (bend != null) _bends[id] = bend;
+            }
           }
           _writeCompoundPathDeclaration(
             name: '_trimSourcePath${layerIndex}_$groupIndex',
@@ -168,7 +184,15 @@ extension _CompoundPaths on _WidgetWriter {
 
     _line('    final $paintName = ${renderMode.fillPaint}$setup;');
 
-    _line('    canvas.drawPath($pathName, $paintName);');
+    final scale = _textureScale(layerIndex, groupIndex, parts.shapes);
+    if (scale != null &&
+        !parts._animatedContours &&
+        renderMode == _LottieRenderMode.normal &&
+        fill.palette?.geometry == null) {
+      _writePathTexture(pathName, fill, paintName, scale);
+    } else {
+      _line('    canvas.drawPath($pathName, $paintName);');
+    }
   }
 
   void _writeDrawCompoundStrokePath(
